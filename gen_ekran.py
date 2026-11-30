@@ -119,10 +119,11 @@ font:
   - {file: "gfonts://Roboto@700", id: f_huge, size: 72, glyphsets: [GF_Latin_Core, GF_Cyrillic_Core]}
 
 output:
-  - {platform: gpio, pin: GPIO2, id: backlight_pin}
+  # ШИМ подсветки — чтобы в ожидании (фото) экран светил тусклее
+  - {platform: ledc, pin: GPIO2, id: backlight_pin, frequency: 1000Hz}
 
 light:
-  - {platform: binary, output: backlight_pin, name: "Подсветка", id: backlight, restore_mode: ALWAYS_ON}
+  - {platform: monochromatic, output: backlight_pin, name: "Подсветка", id: backlight, restore_mode: ALWAYS_ON, gamma_correct: 1.0, default_transition_length: 0.5s}
 
 i2c:
   sda: GPIO19
@@ -162,13 +163,14 @@ touchscreen:
           then:
             - lvgl.resume:
             - lvgl.widget.redraw:
-            - light.turn_on: backlight
+            - light.turn_on: {id: backlight, brightness: 100%}
       # касание во время фотогалереи — обратно на главный экран
       - if:
           condition:
             lambda: 'return id(foto_on);'
           then:
             - lambda: 'id(foto_on) = false; id(foto_busy) = false;'
+            - light.turn_on: {id: backlight, brightness: 100%}
             - lvgl.page.show: main_page
             - script.execute: refresh
 
@@ -187,6 +189,8 @@ globals:
   - {id: night_rm, type: 'std::array<bool, 7>', restore_value: true, initial_value: '{{true, true, true, true, true, true, true}}'}
   - {id: away_t, type: float, restore_value: true, initial_value: '15'}
   - {id: sleep_min, type: int, restore_value: true, initial_value: '2'}
+  # яркость подсветки в ожидании (пока показываются фото), %; меняется из Home Assistant
+  - {id: dim_pct, type: int, restore_value: true, initial_value: '25'}
   # фотогалерея: смена фото раз в foto_iv секунд, 0 — выключена (экран просто гаснет)
   - {id: foto_iv, type: int, restore_value: true, initial_value: '30'}
   - {id: foto_on, type: bool, initial_value: 'false'}
@@ -316,6 +320,9 @@ script:
             lambda: 'return id(foto_iv) > 0 && id(mode) == 0 && !id(night_active);'
           then:
             - lambda: 'id(foto_on) = true; id(foto_tick) = 0; id(foto_busy) = true;'
+            - light.turn_on:
+                id: backlight
+                brightness: !lambda 'return id(dim_pct) / 100.0f;'
             - script.execute: upd_clock
             - lvgl.page.show: foto_page
             - online_image.set_url:
@@ -454,7 +461,27 @@ select:
           else { id(mode) = 0; }
       - script.execute: compute
 
-number:''')
+number:
+  # Яркость экрана в ожидании (во время фото), 5–100 %
+  - platform: template
+    name: "Яркость в ожидании"
+    unit_of_measurement: "%"
+    min_value: 5
+    max_value: 100
+    step: 5
+    mode: slider
+    update_interval: 30s
+    lambda: 'return id(dim_pct);'
+    set_action:
+      - lambda: 'id(dim_pct) = (int) x;'
+      - if:
+          condition:
+            lambda: 'return id(foto_on);'
+          then:
+            - light.turn_on:
+                id: backlight
+                brightness: !lambda 'return id(dim_pct) / 100.0f;'
+''')
 for i in range(1,8):
     A(f'''  - platform: template
     name: "Уставка {i} {ha_rooms[i-1]}"
