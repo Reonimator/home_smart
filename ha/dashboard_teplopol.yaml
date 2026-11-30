@@ -1,8 +1,8 @@
 # Панель Home Assistant «Тёплый пол» — простая, по комнатам, всё по-русски.
 # Как вставить — docs/ha-pol.md (Настройки → Панели → панель → ✏️ → ⋮ → Редактор кода).
 # Только стандартные карточки HA, ничего ставить не нужно.
-# Цели можно менять только в пределах 15–35° (ограничение в прошивке экрана).
-# Воду эта панель не трогает: режим «Ушёл» воду закрывает, «Дома» — НЕ открывает.
+# Цели можно менять только в пределах 15–40° (ограничение в прошивке экрана).
+# Вода: только смотреть и ЗАКРЫТЬ. Открыть из HA нельзя (только кнопкой на экране). «Ушёл» закрывает, «Дома» — НЕ открывает.
 title: Тёплый пол
 views:
   - title: Тёплый пол
@@ -35,6 +35,27 @@ views:
         vertical: false
         features:
           - type: select-options
+
+      # 2а. Вода (Нептун): состояние и кнопка «Закрыть». Открыть отсюда нельзя — только на экране в квартире.
+      - type: horizontal-stack
+        cards:
+          - {type: tile, entity: sensor.ekran_voda_water, name: Вода, icon: mdi:water-pump, color: blue}
+          - type: tile
+            entity: button.ekran_zakryt_vodu_close
+            name: Закрыть воду
+            icon: mdi:water-off
+            color: red
+            hide_state: true
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_zakryt_vodu_close}
+              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_zakryt_vodu_close}
+              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
 
       # 3. По комнатам: у каждой своя карточка — сколько сейчас, греет ли, и цель с кнопками − / +
       - type: grid
@@ -102,7 +123,7 @@ views:
       - type: markdown
         content: |
           **Как выключить комнату:** поставьте цель 15° — пол там греться не будет.
-          Шаг кнопок — 0,5°. Ниже 15° и выше 35° поставить нельзя.
+          Шаг кнопок — 0,5°. Ниже 15° и выше 40° поставить нельзя.
 
       # 4. График за сутки
       - type: history-graph

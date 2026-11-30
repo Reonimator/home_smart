@@ -373,7 +373,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r1}
     idle_action: {switch.turn_off: r1}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 24, mode: HEAT}]
@@ -390,7 +390,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r2}
     idle_action: {switch.turn_off: r2}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 26, mode: HEAT}]
@@ -407,7 +407,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r3}
     idle_action: {switch.turn_off: r3}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 26, mode: HEAT}]
@@ -424,7 +424,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r4}
     idle_action: {switch.turn_off: r4}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 25, mode: HEAT}]
@@ -441,7 +441,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r5}
     idle_action: {switch.turn_off: r5}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 25, mode: HEAT}]
@@ -458,7 +458,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r6}
     idle_action: {switch.turn_off: r6}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 28, mode: HEAT}]
@@ -475,7 +475,7 @@ climate:
     heat_overrun: 0.5
     heat_action: {switch.turn_on: r7}
     idle_action: {switch.turn_off: r7}
-    visual: {min_temperature: 15, max_temperature: 35, temperature_step: 0.5}
+    visual: {min_temperature: 15, max_temperature: 40, temperature_step: 0.5}
     default_preset: Home
     on_boot_restore_from: memory
     preset: [{name: Home, default_target_temperature_low: 26, mode: HEAT}]
