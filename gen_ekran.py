@@ -427,7 +427,7 @@ text_sensor:
       return std::string(id(np_closed).has_state() && id(np_closed).state ? "закрыта" : "открыта");''')
 A('''
 # ---------- Управление из Home Assistant ----------
-# Цели только в пределах 15–35°. Режим «Дома» из HA воду НЕ открывает
+# Цели только в пределах 15–40°. Режим «Дома» из HA воду НЕ открывает
 # (вода из сети — только закрыть; открыть можно только кнопкой на экране).
 # Из HA воду можно только ЗАКРЫТЬ (например, по беспроводному датчику протечки).
 button:
@@ -455,13 +455,13 @@ for i in range(1,8):
     name: "Уставка {i} {ha_rooms[i-1]}"
     unit_of_measurement: "°C"
     min_value: 15
-    max_value: 35
+    max_value: 40
     step: 0.5
     mode: box
     update_interval: 5s
     lambda: 'return id(tg)[{i-1}];'
     set_action:
-      - lambda: 'id(tg)[{i-1}] = std::max(15.0f, std::min(35.0f, x));'
+      - lambda: 'id(tg)[{i-1}] = std::max(15.0f, std::min(40.0f, x));'
       - script.execute: compute''')
 A('\nbinary_sensor:')
 for i in range(1,8):
@@ -647,7 +647,7 @@ A('''
         - label: {id: r_tgt, x: 140, y: 190, width: 180, text_align: CENTER, text_font: f_huge, text_color: 0xFFFFFF, text: ""}
         - label: {id: r_floor, x: 450, y: 110, text_font: f_mid, text_color: 0xCFD8DC, text: ""}
         - label: {id: r_note, x: 450, y: 150, width: 330, text_font: f_small, text_color: 0x85B7EB, text: ""}''')
-for sign,xx,expr in [("-",450,"std::max(15.0f, id(tg)[id(cur)] - 0.5f)"),("+",630,"std::min(35.0f, id(tg)[id(cur)] + 0.5f)")]:
+for sign,xx,expr in [("-",450,"std::max(15.0f, id(tg)[id(cur)] - 0.5f)"),("+",630,"std::min(40.0f, id(tg)[id(cur)] + 0.5f)")]:
     A(f'''        - button:
             x: {xx}
             y: 260
