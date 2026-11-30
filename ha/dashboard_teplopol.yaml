@@ -1,59 +1,63 @@
-# Панель Home Assistant «Тёплый пол». Вставляется один раз: Панели → панель → ✏️ → ⋮ → Редактор кода.
+# Панель Home Assistant «Тёплый пол» — простая, по комнатам, всё по-русски.
+# Как вставить — docs/ha-pol.md (Настройки → Панели → панель → ✏️ → ⋮ → Редактор кода).
+# Только стандартные карточки HA, ничего ставить не нужно.
+# Цели можно менять только в пределах 15–35° (ограничение в прошивке экрана).
+# Воду эта панель не трогает: режим «Ушёл» воду закрывает, «Дома» — НЕ открывает.
 title: Тёплый пол
 views:
-  - title: Пол
+  - title: Тёплый пол
+    path: pol
     icon: mdi:heating-coil
     cards:
-      - type: horizontal-stack
-        cards:
-          - {type: tile, entity: sensor.ekran_rezhim, name: Режим, icon: mdi:home-account}
-          - {type: tile, entity: binary_sensor.ekran_kotiol, name: Котёл, icon: mdi:water-boiler, color: deep-orange}
+      # 1. Сводка: всё видно одной таблицей, без значков
+      - type: markdown
+        title: Тёплый пол сейчас
+        content: |
+          {% set rooms = [('Балкон','1_balkon'),('Кухня','2_kukhnia'),('Детская','3_detskaia'),('Спальня','4_spal_nia'),('Коридор','5_koridor'),('Ванная','6_vannaia'),('Туалет','7_tualet')] %}
+          {% set rezhim = states('sensor.ekran_rezhim') %}
+          **Режим:** {{ rezhim if rezhim not in ['unknown','unavailable'] else 'нет связи с экраном' }}  ·  **Котёл:** {{ 'греет 🔥' if is_state('binary_sensor.ekran_kotiol','on') else 'ждёт' }}
+
+          | Комната | Пол сейчас | Цель | Нагрев |
+          |:--|:-:|:-:|:--|
+          {%- for n, s in rooms %}
+          {%- set t = states('sensor.ekran_pol_' ~ s) %}
+          {%- set c = states('sensor.ekran_tsel_' ~ s) %}
+          | {{ n }} | {{ (t | float | round(1) | string).replace('.', ',') ~ '°' if is_number(t) else 'нет данных' }} | {{ (c | float | round(1) | string).replace('.', ',') ~ '°' if is_number(c) else '—' }} | {{ '🔥 греет' if is_state('binary_sensor.ekran_greet_' ~ s, 'on') else 'не греет' }} |
+          {%- endfor %}
+
+          <sub>«Цель» — то, что держится прямо сейчас: ночью и в режиме «Ушёл» она ниже заданной.</sub>
+
+      # 2. Режим дома: две большие кнопки
+      - type: tile
+        entity: select.ekran_rezhim_pola
+        name: Режим (Дома / Ушёл)
+        icon: mdi:home-account
+        vertical: false
+        features:
+          - type: select-options
+
+      # 3. Задать температуру по комнатам: кнопки − и +
       - type: grid
+        title: Задать температуру пола
         columns: 2
         square: false
         cards:
-          - {type: tile, entity: sensor.ekran_pol_1_balkon, name: Балкон, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_2_kukhnia, name: Кухня, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_3_detskaia, name: Детская, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_4_spal_nia, name: Спальня, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_5_koridor, name: Коридор, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_6_vannaia, name: Ванная, icon: mdi:heating-coil, color: orange}
-          - {type: tile, entity: sensor.ekran_pol_7_tualet, name: Туалет, icon: mdi:heating-coil, color: orange}
-      - type: entities
-        title: Управление
-        entities:
-          - {entity: select.ekran_rezhim_pola, name: Режим}
-          - {entity: number.ekran_ustavka_1_balkon, name: Балкон}
-          - {entity: number.ekran_ustavka_2_kukhnia, name: Кухня}
-          - {entity: number.ekran_ustavka_3_detskaia, name: Детская}
-          - {entity: number.ekran_ustavka_4_spal_nia, name: Спальня}
-          - {entity: number.ekran_ustavka_5_koridor, name: Коридор}
-          - {entity: number.ekran_ustavka_6_vannaia, name: Ванная}
-          - {entity: number.ekran_ustavka_7_tualet, name: Туалет}
-      - type: glance
-        title: Цели
-        columns: 4
-        entities:
-          - {entity: sensor.ekran_tsel_1_balkon, name: Балкон}
-          - {entity: sensor.ekran_tsel_2_kukhnia, name: Кухня}
-          - {entity: sensor.ekran_tsel_3_detskaia, name: Детская}
-          - {entity: sensor.ekran_tsel_4_spal_nia, name: Спальня}
-          - {entity: sensor.ekran_tsel_5_koridor, name: Коридор}
-          - {entity: sensor.ekran_tsel_6_vannaia, name: Ванная}
-          - {entity: sensor.ekran_tsel_7_tualet, name: Туалет}
-      - type: glance
-        title: Сейчас греет
-        columns: 4
-        entities:
-          - {entity: binary_sensor.ekran_greet_1_balkon, name: Балкон}
-          - {entity: binary_sensor.ekran_greet_2_kukhnia, name: Кухня}
-          - {entity: binary_sensor.ekran_greet_3_detskaia, name: Детская}
-          - {entity: binary_sensor.ekran_greet_4_spal_nia, name: Спальня}
-          - {entity: binary_sensor.ekran_greet_5_koridor, name: Коридор}
-          - {entity: binary_sensor.ekran_greet_6_vannaia, name: Ванная}
-          - {entity: binary_sensor.ekran_greet_7_tualet, name: Туалет}
+          - {type: tile, entity: number.ekran_ustavka_1_balkon, name: Балкон, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_2_kukhnia, name: Кухня, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_3_detskaia, name: Детская, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_4_spal_nia, name: Спальня, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_5_koridor, name: Коридор, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_6_vannaia, name: Ванная, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+          - {type: tile, entity: number.ekran_ustavka_7_tualet, name: Туалет, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
+
+      - type: markdown
+        content: |
+          **Как выключить комнату:** поставьте цель 15° — пол там греться не будет.
+          Шаг кнопок — 0,5°. Ниже 15° и выше 35° поставить нельзя.
+
+      # 4. График за сутки
       - type: history-graph
-        title: Пол за сутки
+        title: Температура пола за сутки
         hours_to_show: 24
         entities:
           - {entity: sensor.ekran_pol_1_balkon, name: Балкон}
