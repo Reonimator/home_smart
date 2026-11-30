@@ -147,6 +147,27 @@ Save → **Install → Wirelessly** (плата на 192.168.1.77 уже в се
 
 Связь по RS-485 заработала 26.11; кнопку «Открыть воду» в Home Assistant не выводим (вода из сети — только закрыть).
 
+### Прошивка платы пола с сервера
+
+Так же, как экран и Нептун. Секреты `wifi_ssid`, `wifi_password`, `ap_password` уже есть.
+ESPHome → **+ New device** → имя `teplopol`, тип **ESP8266** → пропустить установку → **Edit**, заменить всё на:
+
+```yaml
+substitutions:
+  wifi_ssid: !secret wifi_ssid
+  wifi_password: !secret wifi_password
+  ap_password: !secret ap_password
+
+packages:
+  teplopol:
+    url: https://github.com/Reonimator/home_smart
+    ref: main
+    files: [teplopol_base.yaml]
+    refresh: 0s
+```
+
+Save → **Install → Wirelessly** (плата на 192.168.1.133 уже в сети). В Home Assistant плату не добавляем (нет `api:`, пол виден через экран).
+
 ## 8. Потом
 
 - Телевизор LG — встроенная интеграция «LG webOS TV»; в телевизоре включить «Включение через Wi-Fi/LAN».
