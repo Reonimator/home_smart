@@ -13,7 +13,7 @@ views:
       - type: markdown
         title: Тёплый пол сейчас
         content: |
-          {% set rooms = [('Балкон','1_balkon'),('Кухня','2_kukhnia'),('Детская','3_detskaia'),('Спальня','4_spal_nia'),('Коридор','5_koridor'),('Ванная','6_vannaia'),('Туалет','7_tualet')] %}
+          {% set rooms = [('Балкон','1_balkon'),('Кухня','2_kukhnia'),('Комната 1','3_detskaia'),('Комната 2','4_spal_nia'),('Коридор','5_koridor'),('Ванная','6_vannaia'),('Туалет','7_tualet')] %}
           {% set rezhim = states('sensor.ekran_rezhim') %}
           **Режим:** {{ rezhim if rezhim not in ['unknown','unavailable'] else 'нет связи с экраном' }}  ·  **Котёл:** {{ 'греет 🔥' if is_state('binary_sensor.ekran_kotiol','on') else 'ждёт' }}
 
@@ -63,7 +63,7 @@ views:
               - type: markdown
                 content: |
                   {% set t = states('sensor.ekran_pol_3_detskaia') %}
-                  ### Детская
+                  ### Комната 1
                   Сейчас **{{ (t | float | round(1) | string).replace('.', ',') ~ '°' if is_number(t) else 'нет данных' }}** · {{ '🔥 греет' if is_state('binary_sensor.ekran_greet_3_detskaia', 'on') else 'не греет' }}
               - {type: tile, entity: number.ekran_ustavka_3_detskaia, name: Цель, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
           - type: vertical-stack
@@ -71,7 +71,7 @@ views:
               - type: markdown
                 content: |
                   {% set t = states('sensor.ekran_pol_4_spal_nia') %}
-                  ### Спальня
+                  ### Комната 2
                   Сейчас **{{ (t | float | round(1) | string).replace('.', ',') ~ '°' if is_number(t) else 'нет данных' }}** · {{ '🔥 греет' if is_state('binary_sensor.ekran_greet_4_spal_nia', 'on') else 'не греет' }}
               - {type: tile, entity: number.ekran_ustavka_4_spal_nia, name: Цель, icon: mdi:thermometer, color: orange, features: [{type: numeric-input, style: buttons}]}
           - type: vertical-stack
@@ -111,8 +111,8 @@ views:
         entities:
           - {entity: sensor.ekran_pol_1_balkon, name: Балкон}
           - {entity: sensor.ekran_pol_2_kukhnia, name: Кухня}
-          - {entity: sensor.ekran_pol_3_detskaia, name: Детская}
-          - {entity: sensor.ekran_pol_4_spal_nia, name: Спальня}
+          - {entity: sensor.ekran_pol_3_detskaia, name: Комната 1}
+          - {entity: sensor.ekran_pol_4_spal_nia, name: Комната 2}
           - {entity: sensor.ekran_pol_5_koridor, name: Коридор}
           - {entity: sensor.ekran_pol_6_vannaia, name: Ванная}
           - {entity: sensor.ekran_pol_7_tualet, name: Туалет}

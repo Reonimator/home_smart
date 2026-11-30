@@ -322,7 +322,7 @@ script:
   - id: room_open
     then:
       - lambda: |-
-          static const char *RN[7] = {"Балкон", "Кухня", "Детская", "Спальня", "Коридор", "Ванная", "Туалет"};
+          static const char *RN[7] = {"Балкон", "Кухня", "Комната 1", "Комната 2", "Коридор", "Ванная", "Туалет"};
           char b[48];
           int i = id(cur);
           lv_label_set_text(id(r_name), RN[i]);
@@ -809,7 +809,7 @@ lvgl:
               - script.execute: room_open
               - lvgl.page.show: room_page
             widgets:
-              - label: {align: TOP_MID, y: 4, text_font: f_mid, text_color: 0xFFFFFF, text: "Детская"}
+              - label: {align: TOP_MID, y: 4, text_font: f_mid, text_color: 0xFFFFFF, text: "Комната 1"}
               - label: {id: lc3, align: CENTER, y: 4, text_font: f_big, text_color: 0xFFFFFF, text: "--"}
               - label: {id: lt3, align: BOTTOM_MID, y: -6, text_font: f_small, text_color: 0xCFD8DC, text: ""}
         - obj:
@@ -826,7 +826,7 @@ lvgl:
               - script.execute: room_open
               - lvgl.page.show: room_page
             widgets:
-              - label: {align: TOP_MID, y: 4, text_font: f_mid, text_color: 0xFFFFFF, text: "Спальня"}
+              - label: {align: TOP_MID, y: 4, text_font: f_mid, text_color: 0xFFFFFF, text: "Комната 2"}
               - label: {id: lc4, align: CENTER, y: 4, text_font: f_big, text_color: 0xFFFFFF, text: "--"}
               - label: {id: lt4, align: BOTTOM_MID, y: -6, text_font: f_small, text_color: 0xCFD8DC, text: ""}
         - obj:
@@ -1061,7 +1061,7 @@ lvgl:
                   styles: btn_st
                   pad_all: 2
                   widgets:
-                    - label: {align: CENTER, text_font: f_small, text: "Детская"}
+                    - label: {align: CENTER, text_font: f_small, text: "Комн. 1"}
                   on_click:
                     - lambda: 'id(night_rm)[2] = !id(night_rm)[2];'
                     - script.execute: compute
@@ -1074,7 +1074,7 @@ lvgl:
                   styles: btn_st
                   pad_all: 2
                   widgets:
-                    - label: {align: CENTER, text_font: f_small, text: "Спальня"}
+                    - label: {align: CENTER, text_font: f_small, text: "Комн. 2"}
                   on_click:
                     - lambda: 'id(night_rm)[3] = !id(night_rm)[3];'
                     - script.execute: compute

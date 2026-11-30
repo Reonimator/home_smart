@@ -1,4 +1,8 @@
-rooms=["Балкон","Кухня","Детская","Спальня","Коридор","Ванная","Туалет"]
+# Подписи на экране
+rooms=["Балкон","Кухня","Комната 1","Комната 2","Коридор","Ванная","Туалет"]
+# Имена сущностей в Home Assistant — старые, чтобы не поменялись их идентификаторы
+# (ESPHome строит ID из имени; при смене имени HA завёл бы новые сущности, а панель сломалась бы)
+ha_rooms=["Балкон","Кухня","Детская","Спальня","Коридор","Ванная","Туалет"]
 L=[]
 A=L.append
 A('''# Пульт тёплого пола v2: ESP32-8048S070C (7", 800x480)
@@ -323,7 +327,7 @@ script:
   - id: room_open
     then:
       - lambda: |-
-          static const char *RN[7] = {"Балкон", "Кухня", "Детская", "Спальня", "Коридор", "Ванная", "Туалет"};
+          static const char *RN[7] = {"Балкон", "Кухня", "Комната 1", "Комната 2", "Коридор", "Ванная", "Туалет"};
           char b[48];
           int i = id(cur);
           lv_label_set_text(id(r_name), RN[i]);
@@ -387,13 +391,13 @@ for i in range(1,8):
     A(f"  - {{platform: template, id: set{i}, internal: true, update_interval: 60s, lambda: 'return id(eff)[{i-1}];'}}")
 A("  - {platform: template, id: water_req, internal: true, update_interval: 60s, lambda: 'return (float) ((id(wseq) % 1000) * 2 + id(wcmd));'}")
 for i in range(1,8):
-    A(f'  - {{platform: template, name: "Цель {i} {rooms[i-1]}", unit_of_measurement: "°C", device_class: temperature, accuracy_decimals: 1, update_interval: 30s, lambda: \'return id(eff)[{i-1}];\'}}')
+    A(f'  - {{platform: template, name: "Цель {i} {ha_rooms[i-1]}", unit_of_measurement: "°C", device_class: temperature, accuracy_decimals: 1, update_interval: 30s, lambda: \'return id(eff)[{i-1}];\'}}')
 for i in range(1,8):
     A(f'''  - platform: packet_transport
     provider: teplopol
     remote_id: t{i}
     id: rt{i}
-    name: "Пол {i} {rooms[i-1]}"
+    name: "Пол {i} {ha_rooms[i-1]}"
     internal: false
     unit_of_measurement: "°C"
     device_class: temperature
@@ -448,7 +452,7 @@ select:
 number:''')
 for i in range(1,8):
     A(f'''  - platform: template
-    name: "Уставка {i} {rooms[i-1]}"
+    name: "Уставка {i} {ha_rooms[i-1]}"
     unit_of_measurement: "°C"
     min_value: 15
     max_value: 35
@@ -465,7 +469,7 @@ for i in range(1,8):
     provider: teplopol
     remote_id: h{i}
     id: rh{i}
-    name: "Греет {i} {rooms[i-1]}"
+    name: "Греет {i} {ha_rooms[i-1]}"
     internal: false
     device_class: heat
     on_state:
@@ -697,7 +701,7 @@ for k,(title,minus,plus,lid) in enumerate(rows):
               - label: {{align: LEFT_MID, x: 10, text_font: f_mid, text_color: 0xFFFFFF, text: "{title}"}}''')
     if lid == "night_rooms":
         # галочки по комнатам: синяя — комната ночью снижает температуру, серая — нет
-        short=["Балкон","Кухня","Детская","Спальня","Коридор","Ванная","Туалет"]
+        short=["Балкон","Кухня","Комн. 1","Комн. 2","Коридор","Ванная","Туалет"]
         for i,nm in enumerate(short):
             A(f'''              - button:
                   id: b_nr{i}
