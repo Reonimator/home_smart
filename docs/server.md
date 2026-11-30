@@ -164,9 +164,12 @@ packages:
     ref: main
     files: [teplopol_base.yaml]
     refresh: 0s
+
+wifi:
+  use_address: 192.168.1.133
 ```
 
-Save → **Install → Wirelessly** (плата на 192.168.1.133 уже в сети). В Home Assistant плату не добавляем (нет `api:`, пол виден через экран).
+Save → **Install → Wirelessly**. Без `use_address` Builder не находит плату по имени и просит USB-кабель. После прошивки ошибка «Cannot view logs over the network: no 'api:'» — нормальна (журнал смотреть негде), проверка — страница http://192.168.1.133, «Работает, с». В Home Assistant плату не добавляем (нет `api:`, пол виден через экран).
 
 ## 8. Потом
 
