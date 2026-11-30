@@ -38,11 +38,18 @@ captive_portal:
 
 ota:
   - platform: esphome
-    # На время прошивки останавливаем отрисовку экрана (LVGL, фото), чтобы загрузка по Wi-Fi не обрывалась
+    # Перед прошивкой экран сам «засыпает»: фото выключаются, подсветка гаснет, отрисовка (LVGL)
+    # останавливается — иначе загрузка по Wi-Fi обрывалась (34 %, 90 %). Вручную ничего готовить не надо.
     on_begin:
+      - lambda: 'id(foto_on) = false; id(foto_busy) = false;'
+      - lvgl.page.show: main_page
+      - light.turn_off: backlight
       - lvgl.pause:
+    # Если прошивка оборвалась — экран просыпается и работает на старой прошивке
     on_error:
       - lvgl.resume:
+      - lvgl.widget.redraw:
+      - light.turn_on: {id: backlight, brightness: 100%}
 
 # Связь с Home Assistant (домашний сервер 192.168.1.110). Только чтение:
 # температуры пола, цели, «греет», котёл, режим. Управление остаётся на экране.
