@@ -90,6 +90,7 @@ online_image:
             - lambda: |-
                 ESP_LOGI("foto", "показано foto%d", id(foto_n));
                 id(foto_have) = true;
+                id(foto_err) = 0;
                 id(foto_n)++;  // в следующий раз — следующее
             - lvgl.image.update:
                 id: foto_img
@@ -107,12 +108,22 @@ online_image:
                 id(foto_n) = 1;
                 id(foto_tick) = id(foto_iv);
           else:
-            # нет даже foto1 (или сервер выключен) — просто гасим экран, как раньше
+            # После ответа 404 (кончились фото) следующая загрузка foto1 иногда зависает на 30 с и падает
+            # (ESP_ERR_HTTP_EAGAIN, 30.11). Если фото уже показывались — не гасим, а пробуем снова через
+            # интервал; гасим экран, только если не вышло 5 раз подряд или фото не было вообще.
             - if:
                 condition:
-                  lambda: 'return id(foto_on);'
+                  lambda: 'return id(foto_on) && id(foto_have) && ++id(foto_err) < 5;'
                 then:
-                  - script.execute: foto_dark
+                  - lambda: |-
+                      ESP_LOGW("foto", "foto%d не загрузилось (%d) — повтор через интервал", id(foto_n), id(foto_err));
+                      id(foto_tick) = 0;
+                else:
+                  - if:
+                      condition:
+                        lambda: 'return id(foto_on);'
+                      then:
+                        - script.execute: foto_dark
 
 font:
   - {file: "gfonts://Roboto", id: f_small, size: 20, glyphsets: [GF_Latin_Core, GF_Cyrillic_Core]}
@@ -200,6 +211,7 @@ globals:
   - {id: foto_n, type: int, initial_value: '1'}
   - {id: foto_tick, type: int, initial_value: '0'}
   - {id: foto_busy, type: bool, initial_value: 'false'}
+  - {id: foto_err, type: int, initial_value: '0'}
   - {id: wcmd, type: int, restore_value: true, initial_value: '0'}
   # номер команды воды: Нептун выполняет команду только когда номер меняется (нажатие),
   # поэтому перезагрузка экрана или Нептуна сама воду не откроет
@@ -321,7 +333,7 @@ script:
           condition:
             lambda: 'return id(foto_iv) > 0 && id(mode) == 0 && !id(night_active);'
           then:
-            - lambda: 'id(foto_on) = true; id(foto_tick) = 0; id(foto_busy) = true;'
+            - lambda: 'id(foto_on) = true; id(foto_tick) = 0; id(foto_busy) = true; id(foto_err) = 0;'
             - light.turn_on:
                 id: backlight
                 brightness: !lambda 'return id(dim_pct) / 100.0f;'
