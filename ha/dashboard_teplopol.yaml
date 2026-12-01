@@ -42,6 +42,15 @@ views:
               perform_action: button.press
               target: {entity_id: button.ekran_zakryt_vodu_close}
               confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+          - type: tile
+            entity: number.ekran_iarkost_v_ozhidanii
+            name: Яркость экрана в ожидании
+            icon: mdi:brightness-6
+            color: amber
+            hide_state: true
+            features_position: bottom
+            features: [{type: numeric-input, style: slider}]
+            grid_options: {columns: 12}
           - type: markdown
             text_only: true
             content: "🔥 — комната сейчас греет. Чтобы выключить комнату, поставьте цель 15°. Цель — от 15° до 40°, шаг 0,5°."
