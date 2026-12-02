@@ -209,7 +209,8 @@ globals:
   - {id: sleep_min, type: int, restore_value: true, initial_value: '2'}
   # яркость подсветки в ожидании (пока показываются фото), %; меняется из Home Assistant
   - {id: dim_pct, type: int, restore_value: true, initial_value: '25'}
-  # фотогалерея: смена фото раз в foto_iv секунд, 0 — выключена (экран просто гаснет)
+  # фотогалерея: смена фото раз в foto_iv секунд, 0 — выключена (экран просто гаснет),
+  # 100000 — «Одно»: только foto1, без смены (как картина)
   - {id: foto_iv, type: int, restore_value: true, initial_value: '30'}
   - {id: foto_on, type: bool, initial_value: 'false'}
   - {id: foto_have, type: bool, initial_value: 'false'}
@@ -312,6 +313,7 @@ script:
           snprintf(b, sizeof(b), "%.1f°", id(away_t)); ST(id(s_at), b);
           snprintf(b, sizeof(b), "%d мин", id(sleep_min)); ST(id(s_sl), b);
           if (id(foto_iv) <= 0) ST(id(s_foto), "Выкл");
+          else if (id(foto_iv) >= 100000) ST(id(s_foto), "Одно");
           else if (id(foto_iv) < 60) { snprintf(b, sizeof(b), "%d с", id(foto_iv)); ST(id(s_foto), b); }
           else { snprintf(b, sizeof(b), "%d мин", id(foto_iv) / 60); ST(id(s_foto), b); }
           BG(id(b_foto), id(foto_iv) > 0 ? 0x185FA5 : 0x455A64);
@@ -338,7 +340,9 @@ script:
           condition:
             lambda: 'return id(foto_iv) > 0 && id(mode) == 0 && !id(night_active);'
           then:
-            - lambda: 'id(foto_on) = true; id(foto_tick) = 0; id(foto_busy) = true; id(foto_err) = 0;'
+            - lambda: |-
+                id(foto_on) = true; id(foto_tick) = 0; id(foto_busy) = true; id(foto_err) = 0;
+                if (id(foto_iv) >= 100000) id(foto_n) = 1;  // «Одно» — всегда foto1
             - light.turn_on:
                 id: backlight
                 brightness: !lambda 'return id(dim_pct) / 100.0f;'
@@ -408,7 +412,11 @@ interval:
                   - if:
                       condition:
                         # пока прошлое фото качается — ждём, номер не сдвигаем
-                        lambda: 'return ++id(foto_tick) >= id(foto_iv) && !id(foto_busy);'
+                        # «Одно»: после показа foto1 больше не меняем; не загрузилось — повтор раз в 30 с
+                        lambda: |-
+                          bool one = id(foto_iv) >= 100000;
+                          if (one && id(foto_n) > 1) return false;
+                          return ++id(foto_tick) >= (one ? 30 : id(foto_iv)) && !id(foto_busy);
                       then:
                         - lambda: 'id(foto_tick) = 0; id(foto_busy) = true;'
                         - online_image.set_url:
@@ -778,10 +786,10 @@ for k,(title,minus,plus,lid) in enumerate(rows):
                   widgets:
                     - label: {id: s_foto, align: CENTER, text_font: f_mid, text: "30 с"}
                   on_click:
-                    # Выкл -> 10 с -> 30 с -> 1 мин -> 5 мин -> Выкл
+                    # Выкл -> 10 с -> 30 с -> 1 мин -> 5 мин -> Одно (без смены) -> Выкл
                     - lambda: |-
                         int v = id(foto_iv);
-                        id(foto_iv) = v <= 0 ? 10 : v < 30 ? 30 : v < 60 ? 60 : v < 300 ? 300 : 0;
+                        id(foto_iv) = v <= 0 ? 10 : v < 30 ? 30 : v < 60 ? 60 : v < 300 ? 300 : v < 100000 ? 100000 : 0;
                     - script.execute: refresh''')
     elif minus is None:
         A('''              - button:
