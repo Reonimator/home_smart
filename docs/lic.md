@@ -1,8 +1,8 @@
 # Сайт лицензий lic.reoni.ru на домашнем сервере
 
 Перенос с Timeweb (сервер инвест-бота) в отдельный контейнер Proxmox.
-Код сайта — репозиторий `Reoni-cia/cai-cm`, папка `licsrv/` (PR #73: адрес `LIC_HOST`,
-доверенный прокси `LIC_PROXY`, установка за внешним Caddy).
+Код сайта — репозиторий `Reoni-cia/cai-cm`, папка `licsrv/` (PR #73: код разбит на модули
+в `licsrv/lic/`, адрес `LIC_HOST`, доверенный прокси `LIC_PROXY`, установка за внешним Caddy).
 
 ## Как устроено
 
@@ -19,7 +19,8 @@ Authelia перед сайтом **не ставим**: к нему ходят �
 | Папка / файл | Что там |
 |---|---|
 | `/root/cai-cm/` | исходники из GitHub (только папки `licsrv`, `dist`) — отсюда обновляем |
-| `/opt/licsrv/licsrv.py` | рабочий код сайта (копирует установщик) |
+| `/opt/licsrv/licsrv.py` | запуск сайта (копирует установщик) |
+| `/opt/licsrv/lic/` | код сайта по темам: `keys` — ключи, `auth` — вход, `pages` — кабинет, `public` — открытая страница, `releases` — обновления, `ai_gateway` — шлюз ИИ, `commands` — команды установкам, `feedback` — обращения, `server` — все адреса сайта; карта — `lic/__init__.py` |
 | `/opt/licsrv/install.sh` | установщик программы для заказчиков (отдаётся по lic.reoni.ru/install) |
 | `/var/lib/licsrv/` | **данные**: `private.key` (ключ выпуска — самое ценное), `issued.csv` (журнал лицензий), `releases/` (версии программы), `installs.json`, `commands.json`, `feedback.json`, `svc_keys.json` (ключи ИИ), `repo/` (документы «Проекта») |
 | `/etc/licsrv.env` | пароль входа, секрет, токен загрузки версий (только root) |
@@ -71,14 +72,15 @@ LIC_HOST=<IP109> LIC_PROXY=192.168.1.134 bash licsrv/licsrv_install.sh
 
 Пока PR #73 не слит, после `clone` выполнить `git fetch --depth 1 origin licsrv-home-proxy && git checkout FETCH_HEAD`.
 Установщик сам проверит, что ключ совпадает с CRM («ключ совпадает с CRM ✓»), пароль не спросит
-(он уже в `/etc/licsrv.env`), закроет порт для всех, кроме Caddy, и напечатает блок для Caddyfile.
+(он и логин `LIC_USER` уже в `/etc/licsrv.env`), закроет порт для всех, кроме Caddy, и напечатает блок для Caddyfile.
 
 Памятка «что где» прямо на сервере:
 
 ```bash
 cat > /root/ЧТО_ГДЕ.txt <<'EOF'
 Сайт лицензий lic.reoni.ru
-  код:        /opt/licsrv/licsrv.py      (исходники: /root/cai-cm/licsrv)
+  код:        /opt/licsrv/licsrv.py (запуск) и /opt/licsrv/lic/ (модули, карта — lic/__init__.py)
+  исходники:  /root/cai-cm/licsrv (README.md — что где)
   данные:     /var/lib/licsrv            (private.key — ключ выпуска, issued.csv — журнал)
   настройки:  /etc/licsrv.env
   служба:     systemctl status licsrv ; journalctl -u licsrv -n 50
