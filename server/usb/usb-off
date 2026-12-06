@@ -1,0 +1,6 @@
+#!/bin/bash
+# Безопасно отключить все USB-диски из /srv/usb перед тем, как их вынуть.
+for d in $(findmnt -rno TARGET | grep '^/srv/usb/'); do
+  sync; umount "$d" && rmdir "$d" && echo "Отключён: $d" || echo "НЕ отключён (занят): $d"
+done
+echo "Можно вынимать диски."
