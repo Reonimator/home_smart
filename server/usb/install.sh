@@ -39,7 +39,7 @@ ExecStart=/usr/local/sbin/usb-mount add %i
 ExecStop=/usr/local/sbin/usb-mount remove %i
 U
 cat > /etc/udev/rules.d/99-usb-cloud.rules <<'U'
-ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{DEVTYPE}=="partition", TAG+="systemd", ENV{SYSTEMD_WANTS}+="usb-mount@%k.service"
+ACTION=="add", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{DEVTYPE}=="partition", TAG+="systemd", ENV{SYSTEMD_WANTS}+="usb-mount@%k.service"
 U
 systemctl daemon-reload; udevadm control --reload
 systemctl enable --now srv-usb-shared.service
