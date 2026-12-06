@@ -32,9 +32,10 @@ views:
             image: /local/ekran/foto1.jpg
             grid_options: {columns: 12}
             tap_action: {action: navigate, navigation_path: /media-browser/browser}
-          # Если «Объект не найден» — поменять weather.forecast_home на свою погоду (см. docs/ha-dom.md)
+          # Если «Объект не найден» — поменять weather.home_assistant на свою погоду (см. docs/ha-dom.md)
           - type: weather-forecast
-            entity: weather.forecast_home
+            entity: weather.home_assistant
+            name: Погода
             show_current: true
             show_forecast: true
             forecast_type: daily
