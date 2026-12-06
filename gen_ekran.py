@@ -176,12 +176,15 @@ touchscreen:
     id: my_touch
     display: my_display
     on_release:
+      # LVGL сам снимается с паузы при касании (resume_on_input) ещё до этого обработчика,
+      # поэтому проверка «на паузе ли» тут не срабатывала и подсветка не включалась (6.12).
+      # Теперь любое касание просто включает подсветку на 100 %.
       - if:
           condition: lvgl.is_paused
           then:
             - lvgl.resume:
             - lvgl.widget.redraw:
-            - light.turn_on: {id: backlight, brightness: 100%}
+      - light.turn_on: {id: backlight, brightness: 100%}
       # касание во время фотогалереи — обратно на главный экран
       - if:
           condition:
@@ -560,6 +563,10 @@ lvgl:
     timeout: !lambda "return id(sleep_min) * 60000;"
     then:
       - script.execute: foto_start
+  # проснулись после паузы (касание) — перерисовать и включить подсветку
+  on_resume:
+    - lvgl.widget.redraw:
+    - light.turn_on: {id: backlight, brightness: 100%}
   style_definitions:
     - {id: tile_st, bg_color: 0x263238, bg_opa: COVER, radius: 14, border_width: 0, pad_all: 6}
     - {id: btn_st, bg_color: 0x455A64, radius: 10, shadow_width: 0}
