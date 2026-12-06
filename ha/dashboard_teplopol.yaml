@@ -2,7 +2,7 @@
 # Как вставить — docs/ha-pol.md (панель → ✏️ → ⋮ → Редактор кода → вставить всё → Сохранить).
 # Только стандартные карточки HA (вид «Секции»), ничего ставить не нужно.
 # Цели можно менять только в пределах 15–40° (ограничение в прошивке экрана).
-# Вода: только смотреть и ЗАКРЫТЬ. Открыть из HA нельзя (только кнопкой на экране). «Ушёл» закрывает, «Дома» — НЕ открывает.
+# Вода: открыть — только если Нептун на связи и протечки нет; закрыть — всегда. «Ушёл» закрывает, «Дома» из HA — НЕ открывает.
 title: Тёплый пол
 views:
   - title: Тёплый пол
@@ -26,22 +26,39 @@ views:
           - {type: tile, entity: binary_sensor.ekran_kotel, name: Котёл, icon: mdi:water-boiler, color: deep-orange, grid_options: {columns: 6}}
           - {type: tile, entity: sensor.ekran_voda_water, name: Вода, icon: mdi:water-pump, color: blue, grid_options: {columns: 6}}
           - type: tile
+            entity: button.ekran_otkryt_vodu_open
+            name: Открыть воду
+            icon: mdi:water
+            color: green
+            hide_state: true
+            grid_options: {columns: 6}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_otkryt_vodu_open}
+              confirmation: {text: "Открыть воду? Если Нептун видит протечку, вода не откроется."}
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_otkryt_vodu_open}
+              confirmation: {text: "Открыть воду? Если Нептун видит протечку, вода не откроется."}
+          - type: tile
             entity: button.ekran_zakryt_vodu_close
             name: Закрыть воду
             icon: mdi:water-off
             color: red
             hide_state: true
-            grid_options: {columns: 12}
+            grid_options: {columns: 6}
             tap_action:
               action: perform-action
               perform_action: button.press
               target: {entity_id: button.ekran_zakryt_vodu_close}
-              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+              confirmation: {text: "Закрыть воду во всей квартире?"}
             icon_tap_action:
               action: perform-action
               perform_action: button.press
               target: {entity_id: button.ekran_zakryt_vodu_close}
-              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+              confirmation: {text: "Закрыть воду во всей квартире?"}
           - type: tile
             entity: number.ekran_iarkost_v_ozhidanii
             name: Яркость экрана в ожидании
