@@ -1,0 +1,101 @@
+# Главная панель Home Assistant «Дом» — коротко всё самое нужное.
+# Как вставить — docs/ha-dom.md (новая панель → ✏️ → ⋮ → Редактор кода → вставить всё → Сохранить → сделать по умолчанию).
+# Встроенный «Обзор» в HA 2026 собирается сам и в коде не правится — поэтому делаем свою панель и ставим её главной.
+# Только стандартные карточки HA (вид «Секции»), ничего ставить не нужно.
+# Вода: только смотреть и ЗАКРЫТЬ. Открыть из HA нельзя (только кнопкой на экране).
+# Камеры и телевизор — внизу, выключены (#). Включить, когда будут известны их имена в HA (см. docs/ha-dom.md).
+title: Дом
+views:
+  - title: Дом
+    path: dom
+    icon: mdi:home
+    type: sections
+    max_columns: 3
+    sections:
+      # ---------- Дом: погода, режим, вода ----------
+      - type: grid
+        cards:
+          - {type: heading, heading: Дом, heading_style: title, icon: mdi:home}
+          # Если «Объект не найден» — поменять weather.forecast_home на свою погоду (см. docs/ha-dom.md)
+          - type: weather-forecast
+            entity: weather.forecast_home
+            show_current: true
+            show_forecast: true
+            forecast_type: daily
+            grid_options: {columns: 12}
+          - type: tile
+            entity: select.ekran_rezhim_pola
+            name: Режим
+            icon: mdi:home-account
+            color: green
+            hide_state: true
+            features: [{type: select-options}]
+            grid_options: {columns: 12}
+          - {type: tile, entity: binary_sensor.ekran_kotel, name: Котёл, icon: mdi:water-boiler, color: deep-orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_voda_water, name: Вода, icon: mdi:water-pump, color: blue, grid_options: {columns: 6}}
+          - type: tile
+            entity: button.ekran_zakryt_vodu_close
+            name: Закрыть воду
+            icon: mdi:water-off
+            color: red
+            hide_state: true
+            grid_options: {columns: 12}
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_zakryt_vodu_close}
+              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+            icon_tap_action:
+              action: perform-action
+              perform_action: button.press
+              target: {entity_id: button.ekran_zakryt_vodu_close}
+              confirmation: {text: "Закрыть воду во всей квартире? Открыть можно будет только кнопкой на экране."}
+      # ---------- Тёплый пол: температура по комнатам ----------
+      - type: grid
+        cards:
+          - {type: heading, heading: Тёплый пол, heading_style: title, icon: mdi:heating-coil}
+          - {type: tile, entity: sensor.ekran_pol_1_balkon, name: Балкон, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_2_kukhnia, name: Кухня, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_3_detskaia, name: Комната 1, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_4_spalnia, name: Комната 2, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_5_koridor, name: Коридор, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_6_vannaia, name: Ванная, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - {type: tile, entity: sensor.ekran_pol_7_tualet, name: Туалет, icon: mdi:thermometer, color: orange, grid_options: {columns: 6}}
+          - type: markdown
+            text_only: true
+            content: "Цели по комнатам и график — на панели «Тёплый пол» (слева в меню)."
+      # ---------- Сервисы дома: кино, облако, фото ----------
+      - type: grid
+        cards:
+          - {type: heading, heading: Кино и файлы, heading_style: title, icon: mdi:apps}
+          - type: button
+            name: Кино
+            icon: mdi:movie-open
+            grid_options: {columns: 4, rows: 2}
+            tap_action: {action: url, url_path: "https://kino.reoni.ru"}
+          - type: button
+            name: Облако
+            icon: mdi:cloud
+            grid_options: {columns: 4, rows: 2}
+            tap_action: {action: url, url_path: "https://cloud.reoni.ru"}
+          - type: button
+            name: Фото для экрана
+            icon: mdi:image-multiple
+            grid_options: {columns: 4, rows: 2}
+            tap_action: {action: navigate, navigation_path: /media-browser/browser}
+      # ---------- Камеры (пока выключено) ----------
+      # Убрать # в начале строк ниже и вписать имена камер из HA (Настройки → Объекты → поиск «camera.»).
+      # - type: grid
+      #   column_span: 2
+      #   cards:
+      #     - {type: heading, heading: Камеры, heading_style: title, icon: mdi:cctv}
+      #     - {type: picture-entity, entity: camera.kamera_1, name: Камера 1, camera_view: auto, show_state: false, grid_options: {columns: 6}}
+      #     - {type: picture-entity, entity: camera.kamera_2, name: Камера 2, camera_view: auto, show_state: false, grid_options: {columns: 6}}
+      #     - {type: picture-entity, entity: camera.kamera_3, name: Камера 3, camera_view: auto, show_state: false, grid_options: {columns: 6}}
+      #     - {type: picture-entity, entity: camera.kamera_4, name: Камера 4, camera_view: auto, show_state: false, grid_options: {columns: 6}}
+      # ---------- Телевизор (пока выключено) ----------
+      # После добавления LG webOS: Настройки → Устройства и службы → LG webOS TV → имя вида media_player.lg_webos_tv_...
+      # - type: grid
+      #   cards:
+      #     - {type: heading, heading: Телевизор, heading_style: title, icon: mdi:television}
+      #     - {type: media-control, entity: media_player.lg_webos_tv}
