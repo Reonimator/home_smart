@@ -1,0 +1,31 @@
+#!/bin/bash
+# Автоподключение USB-дисков pve в Облако (Nextcloud, контейнер 102).
+# Вызывается из usb-mount@<sdX1>.service: usb-mount add|remove sdX1
+# Диски видны в контейнере через /srv/usb -> /mnt/usb (rbind,rslave), в Облаке — папка «USB».
+set -u
+ACT=$1; DEV=/dev/$2; BASE=/srv/usb; CT=102
+OCC="pct exec $CT -- runuser -u www-data -- php /var/www/nextcloud/occ"
+log(){ logger -t usb-mount "$*"; }
+scan(){ systemd-run --no-block --collect -q bash -c "sleep 3; $OCC files:scan --path='/reoni/files/USB' >/dev/null 2>&1"; }
+
+if [ "$ACT" = add ]; then
+  eval "$(blkid -o export "$DEV")" || exit 0
+  # диск копий и всё, что прописано в fstab, не трогаем
+  grep -q "^UUID=${UUID:-none} " /etc/fstab && { log "$DEV в fstab — пропуск"; exit 0; }
+  NAME=$(echo "${LABEL:-$UUID}" | tr '/' '_'); DIR="$BASE/$NAME"
+  mkdir -p "$DIR"
+  OPT="uid=100033,gid=100033,umask=007,noatime"
+  case "${TYPE:-}" in
+    ntfs)  mount -t ntfs3 -o "$OPT" "$DEV" "$DIR" || { log "$DEV NTFS dirty — только чтение"; mount -t ntfs3 -o "ro,$OPT" "$DEV" "$DIR"; } ;;
+    exfat|vfat) mount -t "$TYPE" -o "$OPT" "$DEV" "$DIR" ;;
+    ext4|ext3|ext2|xfs|btrfs) mount -o noatime "$DEV" "$DIR" ;;
+    *) log "$DEV: тип ${TYPE:-?} не поддерживается"; rmdir "$DIR"; exit 0 ;;
+  esac && { log "$DEV -> $DIR"; scan; }
+else
+  DIR=$(findmnt -no TARGET "$DEV" | grep "^$BASE/" | head -1)
+  # устройство уже выдернуто — ищем точку по записи в /proc/mounts
+  [ -z "$DIR" ] && DIR=$(awk -v d="$DEV" '$1==d && $2 ~ "^/srv/usb/" {print $2}' /proc/mounts | head -1)
+  [ -n "$DIR" ] || exit 0
+  umount "$DIR" 2>/dev/null || umount -l "$DIR"
+  rmdir "$DIR" 2>/dev/null; log "$DEV отключён ($DIR)"; scan
+fi
