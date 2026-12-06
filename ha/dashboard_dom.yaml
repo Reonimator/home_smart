@@ -43,7 +43,7 @@ views:
       - type: grid
         cards:
           - {type: heading, heading: Вода и режим, heading_style: title, icon: mdi:water}
-          - {type: tile, entity: sensor.ekran_voda_water, name: Вода, icon: mdi:water-pump, color: blue, vertical: true, grid_options: {columns: 12}}
+          - {type: tile, entity: sensor.ekran_voda_water, name: Вода, icon: mdi:water-pump, color: blue, grid_options: {columns: 12}}
           - type: tile
             entity: button.ekran_otkryt_vodu_open
             name: Открыть
