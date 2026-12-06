@@ -79,7 +79,9 @@ time:
 # Слот microSD на плате есть, но ESPHome не умеет читать с него файлы, поэтому фото по сети.
 http_request:
   verify_ssl: false
-  timeout: 15s
+  # в домашней сети фото (~100 КБ) приходит за доли секунды; пока запрос висит, экран
+  # не реагирует на касания, поэтому ждём не больше 5 с
+  timeout: 5s
 
 online_image:
   - id: foto
@@ -221,6 +223,9 @@ globals:
   - {id: foto_tick, type: int, initial_value: '0'}
   - {id: foto_busy, type: bool, initial_value: 'false'}
   - {id: foto_err, type: int, initial_value: '0'}
+  # сколько фото на сервере (из count.txt, его пишет ha/ekran_foto.py); 0 — неизвестно,
+  # тогда конец круга узнаём по ошибке 404 (после неё следующая загрузка может зависнуть)
+  - {id: foto_cnt, type: int, initial_value: '0'}
   - {id: wcmd, type: int, restore_value: true, initial_value: '0'}
   # номер команды воды: Нептун выполняет команду только когда номер меняется (нажатие),
   # поэтому перезагрузка экрана или Нептуна сама воду не откроет
@@ -337,6 +342,19 @@ script:
           c = lv_label_get_text(id(lfclock));
           if (c == nullptr || strcmp(c, b) != 0) lv_label_set_text(id(lfclock), b);
   # Простой: фотогалерея, а ночью (ночной режим) и в режиме «Ушёл» — просто гасим экран
+  # Узнать число фото на сервере: тогда после последнего сразу идём на foto1, без запроса 404
+  - id: foto_count
+    then:
+      - http_request.get:
+          url: "http://192.168.1.110/local/ekran/count.txt"
+          capture_response: true
+          max_response_buffer_size: 64
+          on_response:
+            then:
+              - lambda: |-
+                  int n = response->status_code == 200 ? atoi(body.c_str()) : 0;
+                  if (n != id(foto_cnt)) ESP_LOGI("foto", "на сервере фото: %d", n);
+                  id(foto_cnt) = n > 0 ? n : 0;
   - id: foto_start
     then:
       - if:
@@ -351,6 +369,9 @@ script:
                 brightness: !lambda 'return id(dim_pct) / 100.0f;'
             - script.execute: upd_clock
             - lvgl.page.show: foto_page
+            - script.execute: foto_count
+            - script.wait: foto_count
+            - lambda: 'if (id(foto_cnt) > 0 && id(foto_n) > id(foto_cnt)) id(foto_n) = 1;'
             - online_image.set_url:
                 id: foto
                 url: !lambda 'return "http://192.168.1.110/local/ekran/foto" + to_string(id(foto_n)) + ".jpg";'
@@ -422,6 +443,14 @@ interval:
                           return ++id(foto_tick) >= (one ? 30 : id(foto_iv)) && !id(foto_busy);
                       then:
                         - lambda: 'id(foto_tick) = 0; id(foto_busy) = true;'
+                        # круг закончился — снова с foto1 и заодно обновить число фото
+                        - if:
+                            condition:
+                              lambda: 'return id(foto_cnt) > 0 && id(foto_n) > id(foto_cnt);'
+                            then:
+                              - lambda: 'id(foto_n) = 1;'
+                              - script.execute: foto_count
+                              - script.wait: foto_count
                         - online_image.set_url:
                             id: foto
                             url: !lambda 'return "http://192.168.1.110/local/ekran/foto" + to_string(id(foto_n)) + ".jpg";'
