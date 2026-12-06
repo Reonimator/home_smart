@@ -88,6 +88,10 @@ def main() -> None:
         n = out.stem[4:]
         if not n.isdigit() or int(n) > len(ready) or int(n) < 1:
             out.unlink()
+    # число фото для экрана: так он идёт по кругу, не спрашивая несуществующий номер (404)
+    cnt = DST / "count.txt"
+    if not cnt.exists() or cnt.read_text().strip() != str(len(ready)):
+        cnt.write_text(str(len(ready)))
     print(f"на экране {len(ready)} фото из {len(files)}")
 
 
