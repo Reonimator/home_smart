@@ -131,6 +131,11 @@
 - **Вход в Proxmox через Reoni (3.12):** в Authelia клиент `proxmox` (первым в `clients:`, redirect `https://192.168.1.10:8006`, client_secret_basic; копия `configuration.yml.bak-proxmox`), в Proxmox realm `reoni` (openid, issuer https://auth.reoni.ru, username-claim username, по умолчанию), пользователь `reoni@reoni` — Administrator. На pve в `/etc/hosts`: `192.168.1.134 auth.reoni.ru`. Shell самого pve — только root@pam (ssh home). Проверено Владимиром: с dom в Proxmox без пароля. Вход дома без пароля для своих устройств обсуждали — оставили как есть («Запомнить меня» + отпечаток), гостям Wi-Fi доступ не открываем. В BIOS ноутбука пункта автовключения по питанию нет — только батарея или ИБП.
 - **Питание сервера (3.12):** сервер выключился при пропаже света и не включился сам. Батарея ноутбука мёртвая (0 %, Not charging). Нужно: пункт BIOS «Power On When AC Detected» (Esc → F10), батарейка CMOS (BIOS сбрасывался 30.11), новая батарея или ИБП 600–850 ВА. Все ВМ и контейнеры с onboot поднялись сами.
 
+## Экран по USB через сервер (6 декабря 2026)
+- Экран перестал прошиваться по Wi-Fi; прошиваем кабелем через сервер: CH340 `1a86:7523` проброшен в ВМ 100 (`usb0`), ESPHome Builder → Install → Plug into the computer running ESPHome Device Builder. Пошагово — `docs/server.md`. Экран подключать прямо в ноутбук, не в хаб.
+- 6.12 BIOS снова сбросился (второй раз), VT-x выключился, ВМ 100 не стартовала («KVM virtualisation configured, but not available»). Включено заново. **Менять батарейку CMOS.**
+- Почему не шло по Wi-Fi — ещё не выяснено.
+
 ## USB-диски и резервные копии (6 декабря 2026)
 - К pve через хаб D-Link DUB-H7 (USB 2.0, свой БП) подключены три старых диска NTFS с семейными данными. Смонтированы по UUID в `/etc/fstab` (`ntfs3`, `uid=gid=100033`, `umask=007`, `nofail`):
   - `/srv/usb/d320` — 320 ГБ HTS725032 (`sdb1`, мультики, 94 ГБ). **Только чтение (`ro`)**: том «dirty», нужен chkdsk в Windows, потом убрать `ro,` из fstab.

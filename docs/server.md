@@ -117,6 +117,11 @@ packages:
 4. Home Assistant → Настройки → Устройства и службы: появится «ekran» → Настроить → ввести тот же ключ.
 
 `reboot_timeout: 0s` — экран не перезагружается, если сервер выключен. Пол работает и без Home Assistant.
+### Прошивка экрана по USB через сервер (если по Wi-Fi не прошивается)
+1. Экран кабелем USB-C **прямо в порт ноутбука** (не через хаб D-Link: ему не хватает питания, CH340 переподключается и мешает дискам).
+2. На pve: `lsusb` → `1a86:7523 QinHeng CH340`. Проброс в ВМ HA (уже сделан 6.12): `qm set 100 -usb0 host=1a86:7523`. Откат: `qm set 100 -delete usb0`.
+3. ESPHome Builder → ekran → ⋮ → Install → **Plug into the computer running ESPHome Device Builder** → `/dev/ttyUSB0`. Не видно порта — `qm reboot 100`. Не подключается к плате — зажать BOOT, нажать RST, отпустить BOOT.
+
 ### Консоль Home Assistant с копированием и вставкой
 Консоль VM в Proxmox (noVNC) вставку не принимает. Вместо неё: PowerShell → `ssh root@192.168.1.10` → `qm terminal 100` (выход Ctrl+O), логин `root` без пароля → `#`.
 Последовательный порт уже добавлен (`qm set 100 -serial0 socket`, 26.11). В браузере: VM 100 → Console ▾ → xterm.js (одновременно только одно окно).
