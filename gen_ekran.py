@@ -498,15 +498,29 @@ text_sensor:
       return std::string(id(np_closed).has_state() && id(np_closed).state ? "закрыта" : "открыта");''')
 A('''
 # ---------- Управление из Home Assistant ----------
-# Цели только в пределах 15–40°. Режим «Дома» из HA воду НЕ открывает
-# (вода из сети — только закрыть; открыть можно только кнопкой на экране).
-# Из HA воду можно только ЗАКРЫТЬ (например, по беспроводному датчику протечки).
+# Цели только в пределах 15–40°. Режим «Дома» из HA воду НЕ открывает.
+# С 6.12 по просьбе владельца воду из HA можно и ОТКРЫТЬ, но только если Нептун на связи
+# и протечки нет (проверка здесь и ещё раз в самом Нептуне, script water_open).
 button:
   - platform: template
     name: "Закрыть воду (close)"
     on_press:
       - lambda: 'id(wcmd) = 1; id(wseq)++;'
       - script.execute: compute
+  - platform: template
+    name: "Открыть воду (open)"
+    on_press:
+      - if:
+          condition:
+            lambda: |-
+              bool nl = id(np_link).has_state() && id(np_link).state;
+              bool leak = id(np_leak).has_state() && id(np_leak).state;
+              return nl && !leak;
+          then:
+            - lambda: 'id(wcmd) = 0; id(wseq)++;'
+            - script.execute: compute
+          else:
+            - logger.log: {level: WARN, format: "HA: открыть воду — отказ (протечка или нет связи с Нептуном)"}
 
 select:
   - platform: template
