@@ -11,6 +11,8 @@ CONF = "/etc/media-sort.conf"
 JF = "http://192.168.1.139:8096"
 HOST, CT = "/srv/media", "/mnt/media"          # одно и то же: на pve и внутри Jellyfin (103)
 IN, FILMS, SER = HOST + "/incoming", HOST + "/films", HOST + "/serials"
+CARTOONS = HOST + "/cartoons"   # мультсериалы: медиатека «Мультики»
+CARTOON_GENRES = {"мультфильм", "animation", "anime", "аниме", "kids", "детский"}
 STABLE = 3 * 60          # файл не менялся 3 мин — значит докачан
 NOGENRE_AFTER = 3 * 60 * 60  # 3 часа во «Входящих» без жанра — в «Без жанра»
 VIDEO = {".avi", ".mkv", ".mp4", ".m4v", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".vob", ".webm", ".flv", ".3gp"}
@@ -195,6 +197,27 @@ def fix_tmdb_dns(ct="103"):
     log("адреса TheMovieDB обновлены в", ct)
 
 
+def cartoons_from_serials():
+    """Сериалы, у которых Jellyfin нашёл жанр «Мультфильм», переносим в «Мультики»."""
+    lib = lib_by_path(CT + "/serials")
+    if not lib or not os.path.isdir(CARTOONS):
+        return False
+    res = api("GET", f"/Items?ParentId={lib['ItemId']}&Recursive=true&IncludeItemTypes=Series"
+                     f"&Fields=Genres,Path&Limit=2000") or {}
+    moved = False
+    for it in res.get("Items", []):
+        p = it.get("Path") or ""
+        if not p.startswith(CT + "/serials/"):
+            continue
+        if not {g.strip().lower() for g in it.get("Genres") or []} & CARTOON_GENRES:
+            continue
+        src = os.path.join(SER, p[len(CT + "/serials/"):].split("/", 1)[0])
+        if os.path.exists(src):
+            move(src, CARTOONS)
+            moved = True
+    return moved
+
+
 def run():
     try:
         fix_tmdb_dns()
@@ -251,6 +274,8 @@ def run():
             unseen = True                 # Jellyfin файл ещё не видел — пересканировать
     if not lib:
         log("в Jellyfin нет медиатеки для", CT + "/incoming — запусти: media-sort setup")
+    if cartoons_from_serials():
+        moved = True
     if moved or unseen:
         api("POST", "/Library/Refresh")
     for i in nogenre[:20]:
@@ -273,6 +298,7 @@ def add_library(name, ctype, path):
 def setup():
     add_library("Входящие", "movies", CT + "/incoming")
     add_library("Сериалы", "tvshows", CT + "/serials")
+    add_library("Мультики", "tvshows", CT + "/cartoons")
     # «Фильмы»: русские жанры и отслеживание новых файлов
     films = lib_by_path(CT + "/films")
     if films:

@@ -11,7 +11,7 @@ KEY="$1"
 if [ -n "$KEY" ]; then echo "JELLYFIN_KEY=$KEY" > /etc/media-sort.conf; chmod 600 /etc/media-sort.conf; fi
 
 # 2. папки с теми же правами, что у фильмов (Облако 100033, Jellyfin 100107)
-for d in incoming serials; do
+for d in incoming serials cartoons; do
   if [ ! -d /srv/media/$d ]; then
     mkdir /srv/media/$d
     chown --reference=/srv/media/films /srv/media/$d
@@ -27,8 +27,9 @@ chmod +x /usr/local/sbin/media-sort
 MOUNTS=$($OCC files_external:list --output=json | python3 -c 'import json,sys;[print(m["mount_point"]) for m in json.load(sys.stdin)]')
 echo "$MOUNTS" | grep -qx '/Входящие' || $OCC files_external:create Входящие local null::null -c datadir=/mnt/media/incoming
 echo "$MOUNTS" | grep -qx '/Сериалы'  || $OCC files_external:create Сериалы  local null::null -c datadir=/mnt/media/serials
+echo "$MOUNTS" | grep -qx '/Мультики' || $OCC files_external:create Мультики local null::null -c datadir=/mnt/media/cartoons
 
-# 5. Jellyfin: медиатеки «Входящие» (скрытая) и «Сериалы», русские жанры у «Фильмов»
+# 5. Jellyfin: медиатеки «Входящие» (скрытая), «Сериалы», «Мультики», русские жанры у «Фильмов»
 /usr/local/sbin/media-sort setup
 
 # 6. запуск раз в 5 минут
@@ -50,4 +51,5 @@ WantedBy=timers.target
 U
 systemctl daemon-reload
 systemctl enable --now media-sort.timer
+systemctl restart media-sort.timer
 echo "Готово. Кидай фильмы и сериалы в Облако → Входящие. Журнал: journalctl -u media-sort -n 30"
