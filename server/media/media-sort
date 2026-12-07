@@ -15,7 +15,6 @@ STABLE = 3 * 60          # файл не менялся 3 мин — значи�
 NOGENRE_AFTER = 3 * 60 * 60  # 3 часа во «Входящих» без жанра — в «Без жанра»
 VIDEO = {".avi", ".mkv", ".mp4", ".m4v", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".vob", ".webm", ".flv", ".3gp"}
 EPISODE = re.compile(r"[Ss]\d{1,2}[ ._-]?[Ee]\d{1,3}|\b\d{1,2}x\d{2,3}\b|сери[яиюй]|\bepisode\b|\bep\.?\s?\d{1,3}\b", re.I)
-KIDS = {"мультфильм", "animation", "anime", "аниме"}
 
 
 def log(*a):
@@ -123,10 +122,35 @@ def show_name(name):
     return base or "Без названия"
 
 
+# Порядок важности жанров: из жанров фильма берётся первый по этому списку,
+# чтобы похожие фильмы ложились в одну папку. (жанр TMDB в нижнем регистре -> папка)
+PRIORITY = [
+    ({"мультфильм", "animation", "anime", "аниме"}, "Мультфильмы"),
+    ({"документальный", "documentary"}, "Документальные"),
+    ({"ужасы", "horror"}, "Ужасы"),
+    ({"фэнтези", "fantasy"}, "Фэнтези"),
+    ({"фантастика", "science fiction", "sci-fi & fantasy"}, "Фантастика"),
+    ({"комедия", "comedy"}, "Комедии"),
+    ({"приключения", "adventure", "action & adventure"}, "Приключения"),
+    ({"боевик", "action"}, "Боевики"),
+    ({"триллер", "thriller"}, "Триллеры"),
+    ({"детектив", "mystery"}, "Детективы"),
+    ({"криминал", "crime"}, "Криминал"),
+    ({"военный", "war", "war & politics"}, "Военные"),
+    ({"вестерн", "western"}, "Вестерны"),
+    ({"история", "history"}, "Исторические"),
+    ({"мелодрама", "romance"}, "Мелодрамы"),
+    ({"семейный", "family", "kids"}, "Семейные"),
+    ({"драма", "drama"}, "Драмы"),
+    ({"музыка", "music"}, "Музыка"),
+]
+
+
 def genre_folder(genres):
-    low = [g.lower() for g in genres]
-    if any(g in KIDS for g in low):
-        return "Мультфильмы"
+    low = {g.strip().lower() for g in genres}
+    for names, folder in PRIORITY:
+        if low & names:
+            return folder
     g = genres[0].strip()
     return g[:1].upper() + g[1:]
 
