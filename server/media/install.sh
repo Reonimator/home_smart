@@ -23,11 +23,12 @@ done
 curl -fsSL $SRC/media-sort -o /usr/local/sbin/media-sort
 chmod +x /usr/local/sbin/media-sort
 
-# 4. Облако: папки «Входящие» и «Сериалы» рядом с Films
-MOUNTS=$($OCC files_external:list --output=json | python3 -c 'import json,sys;[print(m["mount_point"]) for m in json.load(sys.stdin)]')
-echo "$MOUNTS" | grep -qx '/Входящие' || $OCC files_external:create Входящие local null::null -c datadir=/mnt/media/incoming
-echo "$MOUNTS" | grep -qx '/Сериалы'  || $OCC files_external:create Сериалы  local null::null -c datadir=/mnt/media/serials
-echo "$MOUNTS" | grep -qx '/Мультики' || $OCC files_external:create Мультики local null::null -c datadir=/mnt/media/cartoons
+# 4. Облако: одна папка «Кино» (= /srv/media: incoming, films, serials, cartoons, downloads)
+#    старые отдельные Films/Входящие/Сериалы/Мультики убираем (файлы на диске не трогаются)
+MOUNTS_JSON=$($OCC files_external:list --output=json)
+for id in $(echo "$MOUNTS_JSON" | python3 -c 'import json,sys;[print(m["mount_id"]) for m in json.load(sys.stdin) if m["mount_point"] in ("/Films","/Входящие","/Сериалы","/Мультики")]'); do $OCC files_external:delete -y $id; done
+echo "$MOUNTS_JSON" | python3 -c 'import json,sys;sys.exit(0 if any(m["mount_point"]=="/Кино" for m in json.load(sys.stdin)) else 1)' || $OCC files_external:create Кино local null::null -c datadir=/mnt/media
+$OCC files:scan --path=/reoni/files/Кино >/dev/null 2>&1 || true
 
 # 5. Jellyfin: медиатеки «Входящие» (скрытая), «Сериалы», «Мультики», русские жанры у «Фильмов»
 /usr/local/sbin/media-sort setup
@@ -52,4 +53,4 @@ U
 systemctl daemon-reload
 systemctl enable --now media-sort.timer
 systemctl restart media-sort.timer
-echo "Готово. Кидай фильмы и сериалы в Облако → Входящие. Журнал: journalctl -u media-sort -n 30"
+echo "Готово. Кидай фильмы и сериалы в Облако → Кино → incoming. Журнал: journalctl -u media-sort -n 30"
