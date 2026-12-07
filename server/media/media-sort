@@ -131,7 +131,51 @@ def genre_folder(genres):
     return g[:1].upper() + g[1:]
 
 
+TMDB_HOSTS = ["api.themoviedb.org", "image.tmdb.org", "www.themoviedb.org"]
+MARK_B, MARK_E = "# --- media-sort tmdb ---", "# --- /media-sort tmdb ---"
+
+
+def doh(host):
+    req = urllib.request.Request(f"https://cloudflare-dns.com/dns-query?name={host}&type=A",
+                                 headers={"accept": "application/dns-json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return [a["data"] for a in json.load(r).get("Answer", []) if a.get("type") == 1]
+
+
+def fix_tmdb_dns(ct="103"):
+    """Провайдер подменяет DNS TheMovieDB на 127.0.0.1. Узнаём настоящие адреса через
+    зашифрованный DNS (DoH) и прописываем их в /etc/hosts контейнера Jellyfin."""
+    lines = []
+    for h in TMDB_HOSTS:
+        try:
+            ips = doh(h)
+        except Exception as e:
+            log("DoH не ответил для", h, e)
+            return
+        lines += [f"{ip} {h}" for ip in sorted(ips)[:4]]
+    cur = subprocess.run(["pct", "exec", ct, "--", "cat", "/etc/hosts"], capture_output=True, text=True).stdout
+    out, skip = [], False
+    for l in cur.splitlines():
+        if l.strip() == MARK_B:
+            skip = True
+        elif l.strip() == MARK_E:
+            skip = False
+        elif not skip:
+            out.append(l)
+    new = "\n".join(out + [MARK_B] + lines + [MARK_E]) + "\n"
+    if new == cur or not lines:
+        return
+    tmp = "/tmp/media-sort-hosts"
+    open(tmp, "w").write(new)
+    subprocess.run(["pct", "push", ct, tmp, "/etc/hosts", "--perms", "0644"], check=True)
+    log("адреса TheMovieDB обновлены в", ct)
+
+
 def run():
+    try:
+        fix_tmdb_dns()
+    except Exception as e:
+        log("не удалось обновить адреса TheMovieDB:", e)
     if not os.path.isdir(IN):
         sys.exit("нет папки " + IN)
     now = time.time()
