@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+# Раскладывает всё из «Входящих» (Облако) по папкам кинотеатра:
+#   сериалы -> /srv/media/serials/<Сериал>/
+#   фильмы  -> /srv/media/films/<Жанр>/
+# Жанр берётся у Jellyfin: «Входящие» подключены в Jellyfin скрытой медиатекой,
+# он сам находит фильм в TheMovieDB, скрипт читает жанр и переносит файл.
+# Запуск: systemd-таймер раз в 5 минут. «media-sort setup» — разовая настройка Jellyfin.
+import json, os, re, shutil, subprocess, sys, time, urllib.request
+
+CONF = "/etc/media-sort.conf"
+JF = "http://192.168.1.139:8096"
+HOST, CT = "/srv/media", "/mnt/media"          # одно и то же: на pve и внутри Jellyfin (103)
+IN, FILMS, SER = HOST + "/incoming", HOST + "/films", HOST + "/serials"
+STABLE = 3 * 60          # файл не менялся 3 мин — значит докачан
+NOGENRE_AFTER = 60 * 60  # через час без жанра — в «Без жанра»
+VIDEO = {".avi", ".mkv", ".mp4", ".m4v", ".mov", ".wmv", ".mpg", ".mpeg", ".ts", ".m2ts", ".vob", ".webm", ".flv", ".3gp"}
+EPISODE = re.compile(r"[Ss]\d{1,2}[ ._-]?[Ee]\d{1,3}|\b\d{1,2}x\d{2,3}\b|сери[яиюй]|\bepisode\b|\bep\.?\s?\d{1,3}\b", re.I)
+KIDS = {"мультфильм", "animation", "anime", "аниме"}
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def key():
+    for line in open(CONF, encoding="utf-8"):
+        if line.startswith("JELLYFIN_KEY="):
+            return line.split("=", 1)[1].strip()
+    sys.exit("нет JELLYFIN_KEY в " + CONF)
+
+
+def api(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(JF + path, data=data, method=method)
+    k = key()
+    req.add_header("Authorization", f'MediaBrowser Token="{k}"')
+    req.add_header("X-Emby-Token", k)
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def q(s):
+    return urllib.request.quote(s, safe="")
+
+
+def libraries():
+    return api("GET", "/Library/VirtualFolders") or []
+
+
+def lib_by_path(path):
+    for lib in libraries():
+        if path in (lib.get("Locations") or []):
+            return lib
+    return None
+
+
+def same_rights(path, ref=FILMS):
+    """Права как у папки фильмов: владелец и ACL (Облако, Jellyfin)."""
+    shutil.chown(path, os.stat(ref).st_uid, os.stat(ref).st_gid)
+    acl = subprocess.run(["getfacl", "-p", ref], capture_output=True, text=True).stdout
+    subprocess.run(["setfacl", "--set-file=-", path], input=acl, text=True)
+
+
+def mkdir(path):
+    if not os.path.isdir(path):
+        os.makedirs(path)
+        same_rights(path)
+
+
+def newest_mtime(path):
+    t = os.lstat(path).st_mtime
+    for root, dirs, files in os.walk(path):
+        for n in dirs + files:
+            try:
+                t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
+            except FileNotFoundError:
+                pass
+    return t
+
+
+def videos(path):
+    if os.path.isfile(path):
+        return [path] if os.path.splitext(path)[1].lower() in VIDEO else []
+    out = []
+    for root, _, files in os.walk(path):
+        out += [os.path.join(root, f) for f in files if os.path.splitext(f)[1].lower() in VIDEO]
+    return out
+
+
+def free_name(dest):
+    if not os.path.exists(dest):
+        return dest
+    base, ext = os.path.splitext(dest) if os.path.isfile(dest) else (dest, "")
+    n = 2
+    while os.path.exists(f"{base} ({n}){ext}"):
+        n += 1
+    return f"{base} ({n}){ext}"
+
+
+def move(src, dest_dir):
+    mkdir(dest_dir)
+    dest = os.path.join(dest_dir, os.path.basename(src))
+    if os.path.isdir(src) and os.path.isdir(dest):   # досылаем серии в уже существующий сериал
+        for n in os.listdir(src):
+            move(os.path.join(src, n), dest)
+        os.rmdir(src)
+        return dest
+    dest = free_name(dest)
+    os.rename(src, dest)
+    log("->", src, "=>", dest)
+    return dest
+
+
+def show_name(name):
+    base = os.path.splitext(name)[0]
+    m = EPISODE.search(base)
+    if m:
+        base = base[:m.start()]
+    base = re.sub(r"[._]+", " ", base).strip(" -–")
+    return base or "Без названия"
+
+
+def genre_folder(genres):
+    low = [g.lower() for g in genres]
+    if any(g in KIDS for g in low):
+        return "Мультфильмы"
+    g = genres[0].strip()
+    return g[:1].upper() + g[1:]
+
+
+def run():
+    if not os.path.isdir(IN):
+        sys.exit("нет папки " + IN)
+    now = time.time()
+    entries = [n for n in sorted(os.listdir(IN))
+               if not n.startswith(".") and not n.endswith(".part") and ".ocTransferId" not in n]
+    if not entries:
+        return
+    lib = lib_by_path(CT + "/incoming")
+    items = {}
+    if lib:
+        res = api("GET", f"/Items?ParentId={lib['ItemId']}&Recursive=true&IncludeItemTypes=Movie"
+                         f"&Fields=Genres,Path,ProviderIds&Limit=2000") or {}
+        for it in res.get("Items", []):
+            p = it.get("Path") or ""
+            if p.startswith(CT + "/incoming/"):
+                top = p[len(CT + "/incoming/"):].split("/", 1)[0]
+                items.setdefault(top, []).append(it)
+    moved, unknown = False, False
+    for n in entries:
+        src = os.path.join(IN, n)
+        try:
+            age = now - newest_mtime(src)
+        except FileNotFoundError:
+            continue
+        if age < STABLE:
+            continue                      # ещё качается
+        vids = videos(src)
+        if not vids:
+            continue                      # не видео — не трогаем
+        if any(EPISODE.search(os.path.basename(v)) for v in vids):
+            if os.path.isdir(src):
+                move(src, SER)
+            else:
+                move(src, os.path.join(SER, show_name(n)))
+            moved = True
+            continue
+        its = items.get(n, [])
+        genres = next((it["Genres"] for it in its if it.get("Genres")), None)
+        if genres:
+            move(src, os.path.join(FILMS, genre_folder(genres)))
+            moved = True
+        elif its and age > NOGENRE_AFTER:
+            move(src, os.path.join(FILMS, "Без жанра"))
+            moved = True
+        else:
+            unknown = True                # Jellyfin ещё не нашёл — ждём
+    if not lib:
+        log("в Jellyfin нет медиатеки для", CT + "/incoming — запусти: media-sort setup")
+    elif unknown:
+        api("POST", f"/Items/{lib['ItemId']}/Refresh?Recursive=true&MetadataRefreshMode=Default"
+                    f"&ImageRefreshMode=Default&ReplaceAllMetadata=false&ReplaceAllImages=false")
+    if moved:
+        api("POST", "/Library/Refresh")
+
+
+def add_library(name, ctype, path):
+    if lib_by_path(path):
+        log("медиатека уже есть:", path)
+        return
+    opts = {"LibraryOptions": {"PreferredMetadataLanguage": "ru", "MetadataCountryCode": "RU",
+                               "EnableRealtimeMonitor": True, "PathInfos": [{"Path": path}]}}
+    api("POST", f"/Library/VirtualFolders?name={q(name)}&collectionType={ctype}&refreshLibrary=true", opts)
+    log("добавлена медиатека", name, "->", path)
+
+
+def setup():
+    add_library("Входящие", "movies", CT + "/incoming")
+    add_library("Сериалы", "tvshows", CT + "/serials")
+    # «Фильмы»: русские жанры и отслеживание новых файлов
+    films = lib_by_path(CT + "/films")
+    if films:
+        o = films.get("LibraryOptions") or {}
+        o.update({"PreferredMetadataLanguage": "ru", "MetadataCountryCode": "RU", "EnableRealtimeMonitor": True})
+        api("POST", "/Library/VirtualFolders/LibraryOptions", {"Id": films["ItemId"], "LibraryOptions": o})
+        log("Фильмы: язык ru, отслеживание включено")
+    # «Входящие» прячем из меню и главной у всех пользователей
+    inc = lib_by_path(CT + "/incoming")
+    for u in api("GET", "/Users") or []:
+        c = u.get("Configuration") or {}
+        ex = c.get("MyMediaExcludes") or []
+        if inc and inc["ItemId"] not in ex:
+            c["MyMediaExcludes"] = ex + [inc["ItemId"]]
+            api("POST", f"/Users/{u['Id']}/Configuration", c)
+            log("Входящие скрыты у", u.get("Name"))
+
+
+if __name__ == "__main__":
+    setup() if sys.argv[1:] == ["setup"] else run()
