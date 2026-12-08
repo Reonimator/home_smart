@@ -157,7 +157,7 @@ def genre_folder(genres):
     return g[:1].upper() + g[1:]
 
 
-TMDB_HOSTS = ["api.themoviedb.org", "image.tmdb.org", "www.themoviedb.org"]
+TMDB_HOSTS = ["api.themoviedb.org", "image.tmdb.org", "www.themoviedb.org", "api.tmdb.org"]
 MARK_B, MARK_E = "# --- media-sort tmdb ---", "# --- /media-sort tmdb ---"
 
 
@@ -218,11 +218,21 @@ def cartoons_from_serials():
     return moved
 
 
+def tmdb_cts():
+    """Контейнеры, которым нужен TheMovieDB: Jellyfin (103) + из TMDB_CTS в конфиге (например Seerr)."""
+    cts = ["103"]
+    for line in open(CONF, encoding="utf-8"):
+        if line.startswith("TMDB_CTS="):
+            cts += [c for c in re.split(r"[ ,]+", line.split("=", 1)[1].strip()) if c and c not in cts]
+    return cts
+
+
 def run():
-    try:
-        fix_tmdb_dns()
-    except Exception as e:
-        log("не удалось обновить адреса TheMovieDB:", e)
+    for ct in tmdb_cts():
+        try:
+            fix_tmdb_dns(ct)
+        except Exception as e:
+            log("не удалось обновить адреса TheMovieDB в", ct, e)
     if not os.path.isdir(IN):
         sys.exit("нет папки " + IN)
     now = time.time()
