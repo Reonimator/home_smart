@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+# Подключает в Prowlarr все ПУБЛИЧНЫЕ источники (без регистрации) на русском и английском,
+# которые сейчас открываются. Неработающие пропускает. Потом передаёт их в Radarr.
+# Запуск на pve от root: prowlarr-public   (можно повторять — уже добавленные не дублируются)
+import json, re, subprocess, sys, urllib.request, urllib.error
+
+CT = "106"
+BASE = "http://192.168.1.63:9696/prowlarr/api/v1"
+LANGS = {"ru-RU", "en-US"}
+
+
+def api_key():
+    path = subprocess.run(["pct", "exec", CT, "--", "sh", "-c",
+                           "find / -name config.xml -path '*rowlarr*' -not -path '/proc/*' 2>/dev/null | head -1"],
+                          capture_output=True, text=True).stdout.strip()
+    xml = subprocess.run(["pct", "exec", CT, "--", "cat", path], capture_output=True, text=True).stdout
+    m = re.search(r"<ApiKey>([^<]+)</ApiKey>", xml)
+    if not m:
+        sys.exit("не нашёл ключ Prowlarr в " + (path or "config.xml"))
+    return m.group(1)
+
+
+KEY = api_key()
+
+
+def api(method, path, body=None, timeout=120):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + path, data=data, method=method,
+                                 headers={"X-Api-Key": KEY, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+have = {i.get("definitionName") for i in api("GET", "/indexer")}
+profiles = api("GET", "/appprofile")
+profile = profiles[0]["id"] if profiles else 1
+schema = [s for s in api("GET", "/indexer/schema")
+          if s.get("privacy") == "public" and s.get("protocol") == "torrent"
+          and (s.get("language") in LANGS) and s.get("definitionName") not in have]
+print(f"Уже подключено: {len(have)}. Пробую публичных: {len(schema)} (это займёт несколько минут)")
+ok = 0
+for s in schema:
+    s.update({"enable": True, "appProfileId": profile, "priority": 25})
+    name = s.get("name") or s.get("definitionName")
+    try:
+        api("POST", "/indexer", s)            # Prowlarr сам проверяет сайт; не открылся — вернёт ошибку
+        ok += 1
+        print("  +", name)
+    except urllib.error.HTTPError:
+        print("  -", name, "(не открывается)")
+    except Exception as e:
+        print("  -", name, f"({e.__class__.__name__})")
+api("POST", "/command", {"name": "ApplicationIndexerSync"})
+print(f"Готово: добавлено {ok}, всего источников {len(have) + ok}. Переданы в Radarr.")
