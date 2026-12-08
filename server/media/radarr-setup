@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+# Настраивает Radarr под Seerr и автораскладку, чтобы в сам Radarr не заходить:
+#  - корневая папка /mnt/media/incoming (оттуда media-sort разложит фильм по жанрам);
+#  - фильм, унесённый из incoming, Radarr не качает повторно (unmonitor deleted);
+#  - названия и описания фильмов на русском.
+# В конце печатает адрес и ключ Radarr для Seerr. Запуск на pve: radarr-setup
+import json, re, subprocess, sys, urllib.request
+
+CT = "105"
+BASE = "http://192.168.1.38:7878/radarr/api/v3"
+ROOT = "/mnt/media/incoming"
+
+path = subprocess.run(["pct", "exec", CT, "--", "sh", "-c",
+                       "find / -name config.xml -path '*adarr*' -not -path '/proc/*' 2>/dev/null | head -1"],
+                      capture_output=True, text=True).stdout.strip()
+xml = subprocess.run(["pct", "exec", CT, "--", "cat", path], capture_output=True, text=True).stdout
+m = re.search(r"<ApiKey>([^<]+)</ApiKey>", xml)
+if not m:
+    sys.exit("не нашёл ключ Radarr")
+KEY = m.group(1)
+
+
+def api(method, p, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(BASE + p, data=data, method=method,
+                                 headers={"X-Api-Key": KEY, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+roots = [r["path"].rstrip("/") for r in api("GET", "/rootfolder")]
+if ROOT not in roots:
+    api("POST", "/rootfolder", {"path": ROOT})
+    print("корневая папка:", ROOT)
+
+mm = api("GET", "/config/mediamanagement")
+if not mm.get("autoUnmonitorPreviouslyDownloadedMovies"):
+    mm["autoUnmonitorPreviouslyDownloadedMovies"] = True
+    api("PUT", f"/config/mediamanagement/{mm['id']}", mm)
+    print("повторно не качать унесённые фильмы: да")
+
+ru = next((l["id"] for l in api("GET", "/language") if l.get("name") == "Russian"), None)
+ui = api("GET", "/config/ui")
+if ru is not None and ui.get("movieInfoLanguage") != ru:
+    ui["movieInfoLanguage"] = ru
+    api("PUT", f"/config/ui/{ui['id']}", ui)
+    print("язык названий и описаний: русский")
+
+profiles = ", ".join(p["name"] for p in api("GET", "/qualityprofile"))
+print("\nДля Seerr → Radarr:")
+print("  адрес 192.168.1.38, порт 7878, URL Base /radarr")
+print("  API Key:", KEY)
+print("  корневая папка:", ROOT, "| профили качества:", profiles)
