@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Подключает в Prowlarr все ПУБЛИЧНЫЕ источники (без регистрации) на русском и английском,
+# Подключает в Prowlarr ПУБЛИЧНЫЕ источники фильмов (без регистрации) на русском и английском,
 # которые сейчас открываются. Неработающие пропускает. Потом передаёт их в Radarr.
 # Запуск на pve от root: prowlarr-public   (можно повторять — уже добавленные не дублируются)
 import json, re, subprocess, sys, urllib.request, urllib.error
@@ -32,12 +32,36 @@ def api(method, path, body=None, timeout=120):
     return json.loads(raw) if raw.strip() else None
 
 
+ADULT = re.compile(r"porn|xxx|jav|hentai|sukebei|sexy", re.I)
+
+
+def cats(i):
+    out = set()
+    for c in (i.get("capabilities") or {}).get("categories") or []:
+        out.add(c.get("id"))
+        out |= {sc.get("id") for sc in c.get("subCategories") or []}
+    return out
+
+
+def for_movies(i):
+    """Только источники с фильмами (категория 2000) и без «взрослых» сайтов."""
+    c = cats(i)
+    name = (i.get("name") or "") + " " + (i.get("definitionName") or "")
+    return any(2000 <= x < 3000 for x in c) and not ADULT.search(name)
+
+
+# уборка: всё, что не про кино (игры, софт, музыка, аниме-фансабы) и «взрослое» — удаляем
+for i in api("GET", "/indexer"):
+    if not for_movies(i):
+        api("DELETE", f"/indexer/{i['id']}")
+        print("  x", i.get("name"), "(не про кино — убран)")
+
 have = {i.get("definitionName") for i in api("GET", "/indexer")}
 profiles = api("GET", "/appprofile")
 profile = profiles[0]["id"] if profiles else 1
 schema = [s for s in api("GET", "/indexer/schema")
           if s.get("privacy") == "public" and s.get("protocol") == "torrent"
-          and (s.get("language") in LANGS) and s.get("definitionName") not in have]
+          and (s.get("language") in LANGS) and s.get("definitionName") not in have and for_movies(s)]
 print(f"Уже подключено: {len(have)}. Пробую публичных: {len(schema)} (это займёт несколько минут)")
 ok = 0
 for s in schema:
