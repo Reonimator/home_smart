@@ -3,7 +3,8 @@
 #  - корневая папка /mnt/media/incoming (оттуда media-sort разложит фильм по жанрам);
 #  - фильм, унесённый из incoming, Radarr не качает повторно (unmonitor deleted);
 #  - названия и описания фильмов на русском.
-#  - размер фильма не больше ~80 МБ/мин (без Remux на десятки гигабайт).
+#  - размер фильма не больше ~80 МБ/мин (без Remux на десятки гигабайт);
+#  - только раздачи с русской озвучкой, HEVC (x265) в приоритете.
 # В конце печатает адрес и ключ Radarr для Seerr. Запуск на pve: radarr-setup
 # radarr-setup requeue — убрать текущие закачки вместе с файлами; radarr-setup search — искать заказанное заново.
 import json, re, subprocess, sys, urllib.request
@@ -63,6 +64,40 @@ for d in defs:
 if changed:
     api("PUT", "/qualitydefinition/update", defs)
     print(f"размер фильма: не больше {MAX_MB_MIN} МБ/мин (~12 ГБ на 2,5 ч)")
+
+# Русская озвучка обязательна, 1080p HEVC — в приоритете.
+RU_RE = r"(?i)(\brus\b|russian|дубл|многоголос|двухголос|одноголос|профессиональн|\bmvo\b|\bdvo\b|\bavo\b|лиценз|\bru\b)"
+CFS = {
+    "Русская озвучка": (100, [
+        {"name": "в названии", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
+         "fields": [{"name": "value", "value": RU_RE}]},
+    ] + ([{"name": "язык", "implementation": "LanguageSpecification", "negate": False, "required": False,
+           "fields": [{"name": "value", "value": ru}]}] if ru is not None else [])),
+    "HEVC": (20, [
+        {"name": "x265", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
+         "fields": [{"name": "value", "value": r"(?i)\b(x265|h\.?265|hevc)\b"}]},
+    ]),
+}
+have = {c["name"]: c for c in api("GET", "/customformat")}
+ids = {}
+for name, (score, specs) in CFS.items():
+    body = {"name": name, "includeCustomFormatWhenRenaming": False, "specifications": specs}
+    if name in have:
+        body["id"] = have[name]["id"]
+        api("PUT", f"/customformat/{body['id']}", body)
+    else:
+        body = api("POST", "/customformat", body)
+    ids[name] = (body["id"], score)
+for prof in api("GET", "/qualityprofile"):
+    items = {f["format"]: f for f in prof.get("formatItems", [])}
+    for name, (cid, score) in ids.items():
+        items[cid] = {"format": cid, "name": name, "score": score}
+    prof["formatItems"] = list(items.values())
+    prof["minFormatScore"] = 100          # без русской озвучки не качать
+    prof["cutoffFormatScore"] = 120
+    prof["language"] = {"id": -1, "name": "Any"}   # не отбрасывать раздачи из-за «не английского» языка
+    api("PUT", f"/qualityprofile/{prof['id']}", prof)
+print("профили: только с русской озвучкой, 1080p HEVC в приоритете")
 
 if sys.argv[1:] == ["requeue"]:
     # убрать текущие закачки вместе с файлами (фильмы остаются заказанными)
