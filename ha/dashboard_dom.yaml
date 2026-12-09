@@ -89,108 +89,183 @@ views:
             hide_state: true
             features: [{type: select-options}]
             grid_options: {columns: 12}
-      # ---------- Тёплый пол: температура по комнатам (красная плитка — комната греет) ----------
+          - type: tile
+            entity: number.ekran_iarkost_v_ozhidanii
+            name: Яркость экрана в ожидании
+            icon: mdi:brightness-6
+            color: amber
+            hide_state: true
+            features_position: bottom
+            features: [{type: numeric-input, style: slider}]
+            grid_options: {columns: 12}
+      # ---------- Тёплый пол: по комнатам. Слева пол сейчас (красный — греет), справа цель с − / + (15–40°, шаг 0,5°) ----------
       - type: grid
         cards:
           - {type: heading, heading: Тёплый пол, heading_style: title, icon: mdi:heating-coil}
+          # Балкон: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_1_balkon
             name: Балкон · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_1_balkon, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_1_balkon
             name: Балкон
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_1_balkon, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_1_balkon
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Кухня: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_2_kukhnia
             name: Кухня · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_2_kukhnia, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_2_kukhnia
             name: Кухня
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_2_kukhnia, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_2_kukhnia
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Комната 1: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_3_detskaia
             name: Комната 1 · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_3_detskaia, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_3_detskaia
             name: Комната 1
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_3_detskaia, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_3_detskaia
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Комната 2: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_4_spalnia
             name: Комната 2 · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_4_spalnia, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_4_spalnia
             name: Комната 2
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_4_spalnia, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_4_spalnia
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Коридор: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_5_koridor
             name: Коридор · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_5_koridor, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_5_koridor
             name: Коридор
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_5_koridor, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_5_koridor
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Ванная: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_6_vannaia
             name: Ванная · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_6_vannaia, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_6_vannaia
             name: Ванная
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_6_vannaia, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_6_vannaia
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          # Туалет: слева пол сейчас (красный — греет), справа цель с − / +
           - type: tile
             entity: sensor.ekran_pol_7_tualet
             name: Туалет · греет
             icon: mdi:fire
             color: red
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_7_tualet, state: "on"}]
           - type: tile
             entity: sensor.ekran_pol_7_tualet
             name: Туалет
             icon: mdi:thermometer
             color: blue-grey
-            grid_options: {columns: 6}
+            grid_options: {columns: 6, rows: 2}
             visibility: [{condition: state, entity: binary_sensor.ekran_greet_7_tualet, state_not: "on"}]
+          - type: tile
+            entity: number.ekran_ustavka_7_tualet
+            name: Цель
+            icon: mdi:target
+            color: orange
+            features_position: bottom
+            features: [{type: numeric-input, style: buttons}]
+            grid_options: {columns: 6, rows: 2}
+          - type: markdown
+            text_only: true
+            content: "Чтобы выключить комнату, поставьте цель 15°."
       # ---------- Кино и файлы ----------
       - type: grid
         column_span: 3
@@ -214,6 +289,22 @@ views:
             icon_height: 56px
             grid_options: {columns: 4, rows: 2}
             tap_action: {action: navigate, navigation_path: /media-browser/browser}
+      # ---------- График ----------
+      - type: grid
+        column_span: 3
+        cards:
+          - {type: heading, heading: Температура пола за сутки, heading_style: title, icon: mdi:chart-line}
+          - type: history-graph
+            hours_to_show: 24
+            grid_options: {columns: full}
+            entities:
+              - {entity: sensor.ekran_pol_1_balkon, name: Балкон}
+              - {entity: sensor.ekran_pol_2_kukhnia, name: Кухня}
+              - {entity: sensor.ekran_pol_3_detskaia, name: Комната 1}
+              - {entity: sensor.ekran_pol_4_spalnia, name: Комната 2}
+              - {entity: sensor.ekran_pol_5_koridor, name: Коридор}
+              - {entity: sensor.ekran_pol_6_vannaia, name: Ванная}
+              - {entity: sensor.ekran_pol_7_tualet, name: Туалет}
       # ---------- Камеры (пока выключено) ----------
       # Убрать # в начале строк ниже и вписать имена камер из HA (Настройки → Объекты → поиск «camera.»).
       # - type: grid
