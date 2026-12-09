@@ -3,7 +3,9 @@
 #  - корневая папка /mnt/media/incoming (оттуда media-sort разложит фильм по жанрам);
 #  - фильм, унесённый из incoming, Radarr не качает повторно (unmonitor deleted);
 #  - названия и описания фильмов на русском.
+#  - размер фильма не больше ~80 МБ/мин (без Remux на десятки гигабайт).
 # В конце печатает адрес и ключ Radarr для Seerr. Запуск на pve: radarr-setup
+# radarr-setup requeue — убрать текущие закачки вместе с файлами; radarr-setup search — искать заказанное заново.
 import json, re, subprocess, sys, urllib.request
 
 CT = "105"
@@ -46,6 +48,33 @@ if ru is not None and ui.get("movieInfoLanguage") != ru:
     ui["movieInfoLanguage"] = ru
     api("PUT", f"/config/ui/{ui['id']}", ui)
     print("язык названий и описаний: русский")
+
+# Размер фильма: не больше ~80 МБ на минуту (2,5-часовой фильм — до ~12 ГБ), без Remux на 30–70 ГБ.
+MAX_MB_MIN = 80
+defs = api("GET", "/qualitydefinition")
+changed = False
+for d in defs:
+    mx = d.get("maxSize")
+    if mx is None or mx == 0 or mx > MAX_MB_MIN:
+        d["maxSize"] = MAX_MB_MIN
+        d["preferredSize"] = min(d.get("preferredSize") or MAX_MB_MIN, MAX_MB_MIN - 1)
+        d["minSize"] = min(d.get("minSize") or 0, d["preferredSize"] - 1)
+        changed = True
+if changed:
+    api("PUT", "/qualitydefinition/update", defs)
+    print(f"размер фильма: не больше {MAX_MB_MIN} МБ/мин (~12 ГБ на 2,5 ч)")
+
+if sys.argv[1:] == ["requeue"]:
+    # убрать текущие закачки вместе с файлами (фильмы остаются заказанными)
+    for r in api("GET", "/queue?pageSize=200").get("records", []):
+        api("DELETE", f"/queue/{r['id']}?removeFromClient=true&blocklist=false")
+        print("убрано из закачек:", r.get("title"))
+    sys.exit(0)
+
+if sys.argv[1:] == ["search"]:
+    api("POST", "/command", {"name": "MissingMoviesSearch"})
+    print("ищу все заказанные, но ещё не скачанные фильмы")
+    sys.exit(0)
 
 profiles = ", ".join(p["name"] for p in api("GET", "/qualityprofile"))
 print("\nДля Seerr → Radarr:")
