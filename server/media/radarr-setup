@@ -4,10 +4,12 @@
 #  - фильм, унесённый из incoming, Radarr не качает повторно (unmonitor deleted);
 #  - названия и описания фильмов на русском.
 #  - размер фильма не больше ~80 МБ/мин (без Remux на десятки гигабайт);
-#  - только раздачи с русской озвучкой, HEVC (x265) в приоритете.
+#  - только раздачи с русской озвучкой, HEVC (x265) в приоритете;
+#  - фильмы, снятые на русском, — профиль «Русские фильмы» без требования озвучки
+#    (таймер radarr-ru раз в 10 мин: radarr-setup sync).
 # В конце печатает адрес и ключ Radarr для Seerr. Запуск на pve: radarr-setup
 # radarr-setup requeue — убрать текущие закачки вместе с файлами; radarr-setup search — искать заказанное заново.
-import json, re, subprocess, sys, urllib.request
+import json, os, re, subprocess, sys, urllib.request
 
 CT = "105"
 BASE = "http://192.168.1.38:7878/radarr/api/v3"
@@ -31,6 +33,30 @@ def api(method, p, body=None):
         raw = r.read()
     return json.loads(raw) if raw.strip() else None
 
+
+RU_PROFILE = "Русские фильмы"   # для фильмов на русском: озвучка не требуется (она родная)
+
+
+def sync_russian():
+    """Фильмы с оригинальным языком «русский» переводим в профиль без требования озвучки и ищем."""
+    prof = next((p for p in api("GET", "/qualityprofile") if p["name"] == RU_PROFILE), None)
+    if not prof:
+        return
+    ids = []
+    for m in api("GET", "/movie"):
+        if (m.get("originalLanguage") or {}).get("name") == "Russian" and not m.get("hasFile") \
+                and m.get("qualityProfileId") != prof["id"]:
+            m["qualityProfileId"] = prof["id"]
+            api("PUT", f"/movie/{m['id']}", m)
+            ids.append(m["id"])
+            print("русский фильм, озвучка не нужна:", m.get("title"))
+    if ids:
+        api("POST", "/command", {"name": "MoviesSearch", "movieIds": ids})
+
+
+if sys.argv[1:] == ["sync"]:
+    sync_russian()
+    sys.exit(0)
 
 roots = [r["path"].rstrip("/") for r in api("GET", "/rootfolder")]
 if ROOT not in roots:
@@ -88,13 +114,21 @@ for name, (score, specs) in CFS.items():
     else:
         body = api("POST", "/customformat", body)
     ids[name] = (body["id"], score)
-for prof in api("GET", "/qualityprofile"):
+profs = api("GET", "/qualityprofile")
+if not any(p["name"] == RU_PROFILE for p in profs):
+    base = dict(profs[0])
+    base.pop("id", None)
+    base["name"] = RU_PROFILE
+    profs.append(api("POST", "/qualityprofile", base))
+    print("профиль для фильмов на русском:", RU_PROFILE)
+for prof in profs:
     items = {f["format"]: f for f in prof.get("formatItems", [])}
     for name, (cid, score) in ids.items():
         items[cid] = {"format": cid, "name": name, "score": score}
     prof["formatItems"] = list(items.values())
-    prof["minFormatScore"] = 100          # без русской озвучки не качать
-    prof["cutoffFormatScore"] = 120
+    ru_film = prof["name"] == RU_PROFILE
+    prof["minFormatScore"] = 0 if ru_film else 100      # без русской озвучки не качать (кроме русских фильмов)
+    prof["cutoffFormatScore"] = 20 if ru_film else 120
     prof["language"] = {"id": -1, "name": "Any"}   # не отбрасывать раздачи из-за «не английского» языка
     api("PUT", f"/qualityprofile/{prof['id']}", prof)
 print("профили: только с русской озвучкой, 1080p HEVC в приоритете")
@@ -110,6 +144,18 @@ if sys.argv[1:] == ["search"]:
     api("POST", "/command", {"name": "MissingMoviesSearch"})
     print("ищу все заказанные, но ещё не скачанные фильмы")
     sys.exit(0)
+
+# раз в 10 минут: русские фильмы — в профиль без требования озвучки
+if os.path.isdir("/etc/systemd/system"):
+    open("/etc/systemd/system/radarr-ru.service", "w").write(
+        "[Unit]\nDescription=Русские фильмы в Radarr без требования озвучки\n"
+        "[Service]\nType=oneshot\nExecStart=/usr/local/sbin/radarr-setup sync\n")
+    open("/etc/systemd/system/radarr-ru.timer", "w").write(
+        "[Unit]\nDescription=radarr-setup sync раз в 10 минут\n"
+        "[Timer]\nOnBootSec=5min\nOnUnitActiveSec=10min\n[Install]\nWantedBy=timers.target\n")
+    subprocess.run(["systemctl", "daemon-reload"])
+    subprocess.run(["systemctl", "enable", "--now", "radarr-ru.timer"], capture_output=True)
+sync_russian()
 
 profiles = ", ".join(p["name"] for p in api("GET", "/qualityprofile"))
 print("\nДля Seerr → Radarr:")
