@@ -11,7 +11,7 @@ KEY="$1"
 if [ -n "$KEY" ]; then echo "JELLYFIN_KEY=$KEY" > /etc/media-sort.conf; chmod 600 /etc/media-sort.conf; fi
 
 # 2. папки с теми же правами, что у фильмов (Облако 100033, Jellyfin 100107)
-for d in incoming serials cartoons; do
+for d in incoming serials cartoons cartoon-films; do
   if [ ! -d /srv/media/$d ]; then
     mkdir /srv/media/$d
     chown --reference=/srv/media/films /srv/media/$d
