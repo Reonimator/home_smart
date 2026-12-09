@@ -11,7 +11,8 @@ CONF = "/etc/media-sort.conf"
 JF = "http://192.168.1.139:8096"
 HOST, CT = "/srv/media", "/mnt/media"          # одно и то же: на pve и внутри Jellyfin (103)
 IN, FILMS, SER = HOST + "/incoming", HOST + "/films", HOST + "/serials"
-CARTOONS = HOST + "/cartoons"   # мультсериалы: медиатека «Мультики»
+CARTOONS = HOST + "/cartoons"   # мультсериалы: медиатека «Мультсериалы»
+CARTOON_FILMS = HOST + "/cartoon-films"   # мультфильмы: медиатека «Мультфильмы»
 CARTOON_GENRES = {"мультфильм", "animation", "anime", "аниме", "kids", "детский"}
 STABLE = 3 * 60          # файл не менялся 3 мин — значит докачан
 NOGENRE_AFTER = 3 * 60 * 60  # 3 часа во «Входящих» без жанра — в «Без жанра»
@@ -273,7 +274,9 @@ def run():
         its = items.get(n, [])
         genres = next((it["Genres"] for it in its if it.get("Genres")), None)
         if genres:
-            move(src, os.path.join(FILMS, genre_folder(genres)))
+            g = genre_folder(genres)
+            move(src, CARTOON_FILMS if g == "Мультфильмы" and os.path.isdir(CARTOON_FILMS)
+                 else os.path.join(FILMS, g))
             moved = True
         elif its and waited > NOGENRE_AFTER:
             move(src, os.path.join(FILMS, "Без жанра"))
@@ -285,6 +288,12 @@ def run():
     if not lib:
         log("в Jellyfin нет медиатеки для", CT + "/incoming — запусти: media-sort setup")
     if cartoons_from_serials():
+        moved = True
+    old = os.path.join(FILMS, "Мультфильмы")      # перенос уже разложенных мультфильмов
+    if os.path.isdir(old) and os.path.isdir(CARTOON_FILMS):
+        for n in os.listdir(old):
+            move(os.path.join(old, n), CARTOON_FILMS)
+        os.rmdir(old)
         moved = True
     if moved or unseen:
         api("POST", "/Library/Refresh")
@@ -308,7 +317,12 @@ def add_library(name, ctype, path):
 def setup():
     add_library("Входящие", "movies", CT + "/incoming")
     add_library("Сериалы", "tvshows", CT + "/serials")
-    add_library("Мультики", "tvshows", CT + "/cartoons")
+    old = lib_by_path(CT + "/cartoons")
+    if old and old.get("Name") == "Мультики":
+        api("POST", f"/Library/VirtualFolders/Name?name={q('Мультики')}&newName={q('Мультсериалы')}&refreshLibrary=false")
+        log("медиатека Мультики переименована в Мультсериалы")
+    add_library("Мультсериалы", "tvshows", CT + "/cartoons")
+    add_library("Мультфильмы", "movies", CT + "/cartoon-films")
     # «Фильмы»: русские жанры и отслеживание новых файлов
     films = lib_by_path(CT + "/films")
     if films:
