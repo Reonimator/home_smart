@@ -228,6 +228,18 @@ def tmdb_cts():
     return cts
 
 
+def tidy():
+    """Мультсериалы из «Сериалов» и старая папка films/Мультфильмы — в свои медиатеки."""
+    moved = cartoons_from_serials()
+    old = os.path.join(FILMS, "Мультфильмы")      # перенос уже разложенных мультфильмов
+    if os.path.isdir(old) and os.path.isdir(CARTOON_FILMS):
+        for n in os.listdir(old):
+            move(os.path.join(old, n), CARTOON_FILMS)
+        os.rmdir(old)
+        moved = True
+    return moved
+
+
 def run():
     for ct in tmdb_cts():
         try:
@@ -240,6 +252,8 @@ def run():
     entries = [n for n in sorted(os.listdir(IN))
                if not n.startswith(".") and not n.endswith(".part") and ".ocTransferId" not in n]
     if not entries:
+        if tidy():
+            api("POST", "/Library/Refresh")
         return
     lib = lib_by_path(CT + "/incoming")
     items = {}
@@ -287,13 +301,7 @@ def run():
             unseen = True                 # Jellyfin файл ещё не видел — пересканировать
     if not lib:
         log("в Jellyfin нет медиатеки для", CT + "/incoming — запусти: media-sort setup")
-    if cartoons_from_serials():
-        moved = True
-    old = os.path.join(FILMS, "Мультфильмы")      # перенос уже разложенных мультфильмов
-    if os.path.isdir(old) and os.path.isdir(CARTOON_FILMS):
-        for n in os.listdir(old):
-            move(os.path.join(old, n), CARTOON_FILMS)
-        os.rmdir(old)
+    if tidy():
         moved = True
     if moved or unseen:
         api("POST", "/Library/Refresh")
