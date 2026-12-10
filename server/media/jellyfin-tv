@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Пользователь Jellyfin «ТВ» без пароля — вход только из домашней сети.
+
+Запуск на pve: jellyfin-tv
+Ключ берётся из /etc/media-sort.conf (JELLYFIN_KEY=).
+Чтобы Jellyfin отличал интернет от дома за Caddy, Caddy (101) прописывается
+в KnownProxies — тогда Jellyfin видит настоящий адрес клиента.
+"""
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+
+CONF = "/etc/media-sort.conf"
+JF = "http://192.168.1.139:8096"
+CADDY = "192.168.1.134"
+NAME = "ТВ"
+
+
+def key():
+    for line in open(CONF, encoding="utf-8"):
+        if line.startswith("JELLYFIN_KEY="):
+            return line.split("=", 1)[1].strip()
+    sys.exit("нет JELLYFIN_KEY в " + CONF)
+
+
+def api(method, path, body=None, auth=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(JF + path, data=data, method=method)
+    req.add_header("Authorization", auth or f'MediaBrowser Token="{key()}"')
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def wait_up():
+    for _ in range(60):
+        time.sleep(3)
+        try:
+            urllib.request.urlopen(JF + "/System/Info/Public", timeout=5).read()
+            return
+        except Exception:
+            pass
+    sys.exit("Jellyfin не поднялся за 3 минуты")
+
+
+def proxies():
+    net = api("GET", "/System/Configuration/network")
+    kp = net.get("KnownProxies") or []
+    if CADDY in kp:
+        print("Caddy уже в KnownProxies")
+        return
+    net["KnownProxies"] = kp + [CADDY]
+    api("POST", "/System/Configuration/network", net)
+    print("Caddy", CADDY, "добавлен в KnownProxies, перезапускаю Jellyfin…")
+    api("POST", "/System/Restart")
+    time.sleep(5)
+    wait_up()
+    print("Jellyfin перезапущен")
+
+
+def user():
+    u = next((x for x in api("GET", "/Users") if x["Name"] == NAME), None)
+    if u:
+        print("пользователь", NAME, "уже есть")
+    else:
+        u = api("POST", "/Users/New", {"Name": NAME})
+        print("создан пользователь", NAME)
+    if u.get("HasPassword"):
+        print("ВНИМАНИЕ: у пользователя", NAME, "есть пароль — оставляю как есть")
+    p = api("GET", f"/Users/{u['Id']}")["Policy"]
+    p.update(IsAdministrator=False, IsHidden=False, EnableRemoteAccess=False,
+             EnableContentDeletion=False, EnableRemoteControlOfOtherUsers=False,
+             EnableSharedDeviceControl=False, EnableAllFolders=True)
+    api("POST", f"/Users/{u['Id']}/Policy", p)
+    print("права: только домашняя сеть, без удаления и без админки")
+
+
+def check():
+    hdr = 'MediaBrowser Client="jellyfin-tv", Device="pve", DeviceId="jellyfin-tv-check", Version="1"'
+    r = api("POST", "/Users/AuthenticateByName", {"Username": NAME, "Pw": ""}, auth=hdr)
+    tok = r["AccessToken"]
+    api("POST", "/Sessions/Logout", auth=hdr + f', Token="{tok}"')
+    print("проверка: из домашней сети", NAME, "входит без пароля")
+
+
+proxies()
+user()
+check()
+print("Готово. На телевизоре: Jellyfin → выйти → нажать на значок «ТВ».")
