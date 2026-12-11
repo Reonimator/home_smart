@@ -56,9 +56,17 @@ def req(base, key, method, p, body=None, header="X-Api-Key", timeout=60):
     data = json.dumps(body).encode() if body is not None else None
     r = urllib.request.Request(base + p, data=data, method=method,
                                headers={header: key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(r, timeout=timeout) as resp:
-        raw = resp.read()
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        e.detail = e.read().decode("utf-8", "replace")[:600]
+        raise
     return json.loads(raw) if raw.strip() else None
+
+
+def why(e):
+    return getattr(e, "detail", "") or str(e)
 
 
 # 1. диск с кино в контейнере Sonarr
@@ -170,8 +178,15 @@ if not api("GET", "/downloadclient"):
     sch = next(s for s in api("GET", "/downloadclient/schema") if s["implementation"] == "QBittorrent")
     sch.update({"name": "qBittorrent", "enable": True, "priority": 1})
     fill(sch, {"host": QBIT[0], "port": QBIT[1], "useSsl": False, "tvCategory": "sonarr"})
-    api("POST", "/downloadclient", sch)
-    print("качает через qBittorrent", QBIT[0])
+    for i in range(12):                       # qBittorrent мог ещё не подняться после перезапуска
+        try:
+            api("POST", "/downloadclient", sch)
+            print("качает через qBittorrent", QBIT[0])
+            break
+        except urllib.error.HTTPError as e:
+            if i == 11:
+                print("ВНИМАНИЕ: Sonarr не подключился к qBittorrent:", why(e))
+            time.sleep(5)
 
 # 4. Jellyfin: обновлять медиатеку после скачивания
 jkey = ""
@@ -184,8 +199,11 @@ if jkey and not any(n["implementation"] == "MediaBrowser" for n in api("GET", "/
     sch.update({"name": "Jellyfin", "onDownload": True, "onUpgrade": True, "onRename": True,
                 "onSeriesDelete": True, "onEpisodeFileDelete": True})
     fill(sch, {"host": JF[0], "port": JF[1], "useSsl": False, "apiKey": jkey, "updateLibrary": True, "notify": False})
-    api("POST", "/notification", sch)
-    print("после скачивания обновляется медиатека Jellyfin")
+    try:
+        api("POST", "/notification", sch)
+        print("после скачивания обновляется медиатека Jellyfin")
+    except urllib.error.HTTPError as e:
+        print("ВНИМАНИЕ: не подключил Jellyfin:", why(e))
 
 # 5. размер серии
 defs = api("GET", "/qualitydefinition")
@@ -254,8 +272,11 @@ if pkey:
         sch = next(s for s in papi("GET", "/applications/schema") if s["implementation"] == "Sonarr")
         sch.update({"name": "Sonarr", "syncLevel": "fullSync"})
         fill(sch, {"prowlarrUrl": PROWLARR, "baseUrl": BASE, "apiKey": KEY})
-        papi("POST", "/applications", sch)
-        print("Prowlarr передаёт источники в Sonarr")
+        try:
+            papi("POST", "/applications", sch)
+            print("Prowlarr передаёт источники в Sonarr")
+        except urllib.error.HTTPError as e:
+            print("ВНИМАНИЕ: Prowlarr не подключил Sonarr:", why(e))
     papi("POST", "/command", {"name": "ApplicationIndexerSync"})
 else:
     print("ВНИМАНИЕ: не нашёл ключ Prowlarr — источники в Sonarr не переданы")
@@ -281,7 +302,7 @@ if spath:
             print("Seerr: Sonarr уже подключён")
         done = True
     except Exception as e:
-        print("Seerr: не вышло подключить автоматически:", e)
+        print("Seerr: не вышло подключить автоматически:", why(e))
 if not done:
     print("Впиши в Seerr → Настройки → Services → Add Sonarr Server:")
     print(f"  адрес {ip}, порт 8989, ключ: sonarr-setup key, профиль {prof['name']}, папка {ROOT}, Season Folders — да")
