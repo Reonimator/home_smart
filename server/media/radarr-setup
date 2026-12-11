@@ -97,13 +97,14 @@ if sys.argv[1:] == ["cf"]:
     sys.exit(0)
 
 if sys.argv[1:2] == ["parse"]:
-    # radarr-setup parse "название раздачи" — как Radarr её понимает
-    r = api("GET", "/parse?title=" + urllib.request.quote(" ".join(sys.argv[2:])))
-    pm = r.get("parsedMovieInfo") or {}
-    for k in ("movieTitles", "simpleReleaseTitle", "releaseTitle", "languages", "quality", "releaseGroup"):
-        print(k, ":", json.dumps(pm.get(k), ensure_ascii=False)[:200])
-    print("customFormats :", [c.get("name") for c in r.get("customFormats") or []])
-    print("customFormatScore :", r.get("customFormatScore"))
+    # radarr-setup parse "название 1" "название 2" … — как Radarr их понимает
+    for t in sys.argv[2:]:
+        r = api("GET", "/parse?title=" + urllib.request.quote(t))
+        pm = r.get("parsedMovieInfo") or {}
+        print(t)
+        print("   simple:", pm.get("simpleReleaseTitle"), "| языки:", [l.get("name") for l in pm.get("languages") or []],
+              "| фильм найден:", bool(r.get("movie")), "| форматы:", [c.get("name") for c in r.get("customFormats") or []],
+              r.get("customFormatScore"))
     sys.exit(0)
 
 if sys.argv[1:] == ["why"]:
