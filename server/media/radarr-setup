@@ -159,13 +159,22 @@ CFS = {
          "fields": [{"name": "value", "value": RU_RE}]},
         {"name": "русские релизеры", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
          "fields": [{"name": "value", "value": r"(?i)(" + RU_GROUPS + r")"}]},
-    ] + ([{"name": "язык", "implementation": "LanguageSpecification", "negate": False, "required": False,
-           "fields": [{"name": "value", "value": ru}]}] if ru is not None else [])),
+        {"name": "кириллица", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
+         "fields": [{"name": "value", "value": r"[а-яёА-ЯЁ]"}]},
+    ]),
+}
+# В Radarr условия одного типа складываются через ИЛИ, а разных типов — через И,
+# поэтому «язык Russian» вынесен в отдельный формат, иначе требовались оба сразу.
+if ru is not None:
+    CFS["Русский язык"] = (100, [
+        {"name": "язык", "implementation": "LanguageSpecification", "negate": False, "required": False,
+         "fields": [{"name": "value", "value": ru}]}])
+CFS.update({
     "HEVC": (20, [
         {"name": "x265", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
          "fields": [{"name": "value", "value": r"(?i)\b(x265|h\.?265|hevc)\b"}]},
     ]),
-}
+})
 have = {c["name"]: c for c in api("GET", "/customformat")}
 ids = {}
 for name, (score, specs) in CFS.items():
