@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+# Сериалы через Seerr: настраивает Sonarr так же, как Radarr, чтобы в сам Sonarr не заходить.
+#  - подключает к контейнеру Sonarr диск с кино (/srv/media → /mnt/media);
+#  - корневая папка /mnt/media/serials (медиатека «Сериалы»), мультсериалы оттуда переносит media-sort;
+#  - qBittorrent (104) — адрес Sonarr добавляется в белый список, пароль не нужен;
+#  - Prowlarr (106) передаёт источники и в Sonarr;
+#  - только раздачи с русской озвучкой (кроме сериалов, снятых на русском), HEVC в приоритете,
+#    серия не больше ~80 МБ/мин; унесённые серии повторно не качает;
+#  - после скачивания обновляет медиатеку Jellyfin;
+#  - подключает Sonarr в Seerr (если не выйдет — печатает, что вписать вручную).
+# Запуск на pve: sonarr-setup        (можно повторять)
+# sonarr-setup sync — сериалы на русском перевести в профиль без требования озвучки (таймер sonarr-ru)
+# sonarr-setup key  — показать ключ Sonarr
+import json, os, re, subprocess, sys, time, urllib.error, urllib.request
+
+MEDIA_HOST = "/srv/media"
+MEDIA = "/mnt/media"
+ROOT = MEDIA + "/serials"
+QBIT_CT = "104"
+QBIT = ("192.168.1.125", 8090)
+PROWLARR_CT = "106"
+PROWLARR = "http://192.168.1.63:9696/prowlarr"
+SEERR_CT = "110"
+SEERR = "http://192.168.1.86:5055"
+JF = ("192.168.1.139", 8096)
+RU_PROFILE = "Русские сериалы"
+MAX_MB_MIN = 80
+
+
+def sh(*a, check=False):
+    return subprocess.run(list(a), capture_output=True, text=True, check=check).stdout.strip()
+
+
+def find_ct():
+    for line in sh("pct", "list").splitlines()[1:]:
+        p = line.split()
+        if p and p[-1].lower() == "sonarr":
+            return p[0]
+    sys.exit("нет контейнера sonarr — сначала поставь его (команда в сообщении)")
+
+
+CT = find_ct()
+
+
+def ct_sh(ct, cmd):
+    return sh("pct", "exec", ct, "--", "sh", "-c", cmd)
+
+
+def xml_key(ct, pattern):
+    path = ct_sh(ct, f"find / -name config.xml -path '{pattern}' -not -path '/proc/*' 2>/dev/null | head -1")
+    m = re.search(r"<ApiKey>([^<]+)</ApiKey>", ct_sh(ct, f"cat '{path}'") if path else "")
+    return m.group(1) if m else None
+
+
+def req(base, key, method, p, body=None, header="X-Api-Key", timeout=60):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(base + p, data=data, method=method,
+                               headers={header: key, "Content-Type": "application/json"})
+    with urllib.request.urlopen(r, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+# 1. диск с кино в контейнере Sonarr
+conf = sh("pct", "config", CT)
+if MEDIA_HOST not in conf:
+    sh("pct", "set", CT, "-mp0", f"{MEDIA_HOST},mp={MEDIA}", check=True)
+    print("диск с кино подключён к контейнеру", CT, "— перезапускаю его")
+    sh("pct", "reboot", CT)
+    time.sleep(10)
+ip = ""
+for _ in range(60):
+    ip = ct_sh(CT, "hostname -I").split(" ")[0]
+    if ip and xml_key(CT, "*sonarr*"):
+        break
+    time.sleep(3)
+KEY = xml_key(CT, "*sonarr*")
+if not ip or not KEY:
+    sys.exit("Sonarr не запустился в контейнере " + CT)
+BASE = f"http://{ip}:8989"
+print("Sonarr:", BASE)
+
+
+def api(method, p, body=None):
+    for i in range(20):
+        try:
+            return req(BASE + "/api/v3", KEY, method, p, body)
+        except urllib.error.URLError as e:
+            if isinstance(e, urllib.error.HTTPError) or i == 19:
+                raise
+            time.sleep(3)
+
+
+RU = None
+
+
+def ru_id():
+    global RU
+    if RU is None:
+        RU = next((l["id"] for l in api("GET", "/language") if l.get("name") == "Russian"), None)
+    return RU
+
+
+def sync_russian():
+    prof = next((p for p in api("GET", "/qualityprofile") if p["name"] == RU_PROFILE), None)
+    if not prof:
+        return
+    ids = []
+    for s in api("GET", "/series"):
+        if (s.get("originalLanguage") or {}).get("name") == "Russian" and s.get("qualityProfileId") != prof["id"]:
+            s["qualityProfileId"] = prof["id"]
+            api("PUT", f"/series/{s['id']}", s)
+            ids.append(s["id"])
+            print("сериал на русском, озвучка не нужна:", s.get("title"))
+    for i in ids:
+        api("POST", "/command", {"name": "SeriesSearch", "seriesId": i})
+
+
+if sys.argv[1:] == ["sync"]:
+    sync_russian()
+    sys.exit(0)
+if sys.argv[1:] == ["key"]:
+    print(KEY)
+    sys.exit(0)
+
+# 2. корневая папка, повторно не качать, русские названия
+if ROOT not in [r["path"].rstrip("/") for r in api("GET", "/rootfolder")]:
+    api("POST", "/rootfolder", {"path": ROOT})
+    print("корневая папка:", ROOT)
+mm = api("GET", "/config/mediamanagement")
+if not mm.get("autoUnmonitorPreviouslyDownloadedEpisodes"):
+    mm["autoUnmonitorPreviouslyDownloadedEpisodes"] = True
+    api("PUT", f"/config/mediamanagement/{mm['id']}", mm)
+    print("повторно не качать унесённые серии: да")
+
+# 3. qBittorrent: адрес Sonarr в белый список (без пароля), потом клиент в Sonarr
+qconf_path = ct_sh(QBIT_CT, "ls /root/.config/qBittorrent/qBittorrent.conf 2>/dev/null")
+qconf = ct_sh(QBIT_CT, f"cat {qconf_path}") if qconf_path else ""
+m = re.search(r"^WebUI\\AuthSubnetWhitelist=(.*)$", qconf, re.M)
+cur = [x.strip() for x in (m.group(1) if m else "").split(",") if x.strip()]
+if f"{ip}/32" not in cur:
+    new = ", ".join(cur + [f"{ip}/32"])
+    if m:
+        qconf = qconf.replace(m.group(0), "WebUI\\AuthSubnetWhitelist=" + new)
+    else:
+        qconf = qconf.replace("[Preferences]\n", "[Preferences]\nWebUI\\AuthSubnetWhitelist=" + new + "\n", 1)
+    if re.search(r"^WebUI\\AuthSubnetWhitelistEnabled=", qconf, re.M):
+        qconf = re.sub(r"^WebUI\\AuthSubnetWhitelistEnabled=.*$", "WebUI\\\\AuthSubnetWhitelistEnabled=true", qconf, flags=re.M)
+    else:
+        qconf = qconf.replace("[Preferences]\n", "[Preferences]\nWebUI\\AuthSubnetWhitelistEnabled=true\n", 1)
+    svc = ct_sh(QBIT_CT, "systemctl list-units --type=service --no-legend 'qbittorrent*' | awk '{print $1}' | head -1")
+    ct_sh(QBIT_CT, f"cp {qconf_path} {qconf_path}.bak-sonarr")
+    ct_sh(QBIT_CT, f"systemctl stop {svc}")
+    open("/tmp/qbt.conf", "w").write(qconf)
+    sh("pct", "push", QBIT_CT, "/tmp/qbt.conf", qconf_path)
+    os.remove("/tmp/qbt.conf")
+    ct_sh(QBIT_CT, f"systemctl start {svc}")
+    print("qBittorrent: Sonarr", ip, "в белом списке (копия настроек .bak-sonarr)")
+    time.sleep(5)
+
+
+def fill(schema, values):
+    for f in schema.get("fields") or []:
+        if f["name"] in values:
+            f["value"] = values[f["name"]]
+    return schema
+
+
+if not api("GET", "/downloadclient"):
+    sch = next(s for s in api("GET", "/downloadclient/schema") if s["implementation"] == "QBittorrent")
+    sch.update({"name": "qBittorrent", "enable": True, "priority": 1})
+    fill(sch, {"host": QBIT[0], "port": QBIT[1], "useSsl": False, "tvCategory": "sonarr"})
+    api("POST", "/downloadclient", sch)
+    print("качает через qBittorrent", QBIT[0])
+
+# 4. Jellyfin: обновлять медиатеку после скачивания
+jkey = ""
+if os.path.exists("/etc/media-sort.conf"):
+    for line in open("/etc/media-sort.conf", encoding="utf-8"):
+        if line.startswith("JELLYFIN_KEY="):
+            jkey = line.split("=", 1)[1].strip()
+if jkey and not any(n["implementation"] == "MediaBrowser" for n in api("GET", "/notification")):
+    sch = next(s for s in api("GET", "/notification/schema") if s["implementation"] == "MediaBrowser")
+    sch.update({"name": "Jellyfin", "onDownload": True, "onUpgrade": True, "onRename": True,
+                "onSeriesDelete": True, "onEpisodeFileDelete": True})
+    fill(sch, {"host": JF[0], "port": JF[1], "useSsl": False, "apiKey": jkey, "updateLibrary": True, "notify": False})
+    api("POST", "/notification", sch)
+    print("после скачивания обновляется медиатека Jellyfin")
+
+# 5. размер серии
+defs = api("GET", "/qualitydefinition")
+changed = False
+for d in defs:
+    mx = d.get("maxSize")
+    if mx is None or mx == 0 or mx > MAX_MB_MIN:
+        d["maxSize"] = MAX_MB_MIN
+        d["preferredSize"] = min(d.get("preferredSize") or MAX_MB_MIN, MAX_MB_MIN - 1)
+        d["minSize"] = min(d.get("minSize") or 0, d["preferredSize"] - 1)
+        changed = True
+if changed:
+    api("PUT", "/qualitydefinition/update", defs)
+    print(f"размер серии: не больше {MAX_MB_MIN} МБ/мин")
+
+# 6. русская озвучка обязательна, HEVC в приоритете.
+# Условия разных типов внутри одного формата складываются через И — поэтому язык отдельным форматом.
+RU_GROUPS = (r"selezen|domino|moviedalen|lostfilm|newstudio|hdrezka|rezka|jaskier|coldfilm|baibako|alexfilm|kerob|"
+             r"rudub|generalfilm|exkinoray|ollandgroup|hqclub|mediaclub|hdgroup|amedia|rutracker|rutor|nnmclub|"
+             r"kinozal|megapeer|rumedia|qqss44|ultradox|tvshows|kubik|sdi media|anilibria|animedia")
+title = lambda n, v: {"name": n, "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
+                      "fields": [{"name": "value", "value": v}]}
+CFS = {
+    "Русская озвучка": (100, [
+        title("метки", r"(?i)\b(rus|russian|mvo|dvo|avo)\b"),
+        title("русские релизеры", r"(?i)(" + RU_GROUPS + r")"),
+        title("кириллица", r"[а-яёА-ЯЁ]"),
+    ]),
+    "HEVC": (20, [title("x265", r"(?i)\b(x265|h\.?265|hevc)\b")]),
+}
+if ru_id() is not None:
+    CFS["Русский язык"] = (100, [{"name": "язык", "implementation": "LanguageSpecification", "negate": False,
+                                  "required": False, "fields": [{"name": "value", "value": ru_id()}]}])
+have = {c["name"]: c for c in api("GET", "/customformat")}
+ids = {}
+for name, (score, specs) in CFS.items():
+    body = {"name": name, "includeCustomFormatWhenRenaming": False, "specifications": specs}
+    if name in have:
+        body["id"] = have[name]["id"]
+        api("PUT", f"/customformat/{body['id']}", body)
+    else:
+        body = api("POST", "/customformat", body)
+    ids[name] = (body["id"], score)
+profs = api("GET", "/qualityprofile")
+if not any(p["name"] == RU_PROFILE for p in profs):
+    base = dict(next((p for p in profs if p["name"] == "HD-1080p"), profs[0]))
+    base.pop("id", None)
+    base["name"] = RU_PROFILE
+    profs.append(api("POST", "/qualityprofile", base))
+for prof in profs:
+    items = {f["format"]: f for f in prof.get("formatItems", [])}
+    for name, (cid, score) in ids.items():
+        items[cid] = {"format": cid, "name": name, "score": score}
+    prof["formatItems"] = list(items.values())
+    ru_show = prof["name"] == RU_PROFILE
+    prof["minFormatScore"] = 0 if ru_show else 100
+    prof["cutoffFormatScore"] = 20 if ru_show else 120
+    api("PUT", f"/qualityprofile/{prof['id']}", prof)
+print("профили: только с русской озвучкой, HEVC в приоритете")
+
+# 7. Prowlarr → Sonarr
+pkey = xml_key(PROWLARR_CT, "*rowlarr*")
+if pkey:
+    papi = lambda m, p, b=None: req(PROWLARR + "/api/v1", pkey, m, p, b, timeout=120)
+    if not any(a["implementation"] == "Sonarr" for a in papi("GET", "/applications")):
+        sch = next(s for s in papi("GET", "/applications/schema") if s["implementation"] == "Sonarr")
+        sch.update({"name": "Sonarr", "syncLevel": "fullSync"})
+        fill(sch, {"prowlarrUrl": PROWLARR, "baseUrl": BASE, "apiKey": KEY})
+        papi("POST", "/applications", sch)
+        print("Prowlarr передаёт источники в Sonarr")
+    papi("POST", "/command", {"name": "ApplicationIndexerSync"})
+else:
+    print("ВНИМАНИЕ: не нашёл ключ Prowlarr — источники в Sonarr не переданы")
+
+# 8. Seerr → Sonarr
+prof = next((p for p in api("GET", "/qualityprofile") if p["name"] == "HD-1080p"), api("GET", "/qualityprofile")[0])
+done = False
+spath = ct_sh(SEERR_CT, "grep -l '\"main\"' $(find / -name settings.json -not -path '/proc/*' -not -path '*/node_modules/*' 2>/dev/null) 2>/dev/null | head -1")
+if spath:
+    try:
+        skey = json.loads(ct_sh(SEERR_CT, f"cat '{spath}'"))["main"]["apiKey"]
+        sapi = lambda m, p, b=None: req(SEERR + "/api/v1", skey, m, p, b)
+        if not sapi("GET", "/settings/sonarr"):
+            sapi("POST", "/settings/sonarr", {
+                "name": "Sonarr", "hostname": ip, "port": 8989, "apiKey": KEY, "useSsl": False, "baseUrl": "",
+                "activeProfileId": prof["id"], "activeProfileName": prof["name"], "activeDirectory": ROOT,
+                "activeAnimeProfileId": prof["id"], "activeAnimeProfileName": prof["name"],
+                "activeAnimeDirectory": ROOT, "seriesType": "standard", "animeSeriesType": "standard",
+                "tags": [], "animeTags": [], "is4k": False, "isDefault": True, "enableSeasonFolders": True,
+                "externalUrl": "", "syncEnabled": True, "preventSearch": False})
+            print("Seerr: Sonarr подключён")
+        else:
+            print("Seerr: Sonarr уже подключён")
+        done = True
+    except Exception as e:
+        print("Seerr: не вышло подключить автоматически:", e)
+if not done:
+    print("Впиши в Seerr → Настройки → Services → Add Sonarr Server:")
+    print(f"  адрес {ip}, порт 8989, ключ: sonarr-setup key, профиль {prof['name']}, папка {ROOT}, Season Folders — да")
+
+# 9. таймер: сериалы на русском — без требования озвучки
+if os.path.isdir("/etc/systemd/system"):
+    me = os.path.realpath(sys.argv[0])
+    open("/etc/systemd/system/sonarr-ru.service", "w").write(
+        f"[Unit]\nDescription=Sonarr: русские сериалы без требования озвучки\n[Service]\nType=oneshot\nExecStart={me} sync\n")
+    open("/etc/systemd/system/sonarr-ru.timer", "w").write(
+        "[Timer]\nOnBootSec=6min\nOnUnitActiveSec=10min\n[Install]\nWantedBy=timers.target\n")
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "enable", "--now", "sonarr-ru.timer")
+sync_russian()
+
+# 10. метаданные сериалов (skyhook) — бывает закрыт для РФ
+code = ct_sh(CT, "curl -s -o /dev/null -w '%{http_code}' https://skyhook.sonarr.tv/v1/tvdb/shows/en/81189 || echo 000")
+if code != "200":
+    print(f"ВНИМАНИЕ: сервер данных о сериалах skyhook.sonarr.tv ответил {code}. "
+          f"Добавь контейнер Sonarr ({ip}) в VPN-политику роутера, как Radarr и Prowlarr.")
+else:
+    print("сервер данных о сериалах доступен")
+print("Готово.")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Подключает в Prowlarr ПУБЛИЧНЫЕ источники фильмов (без регистрации) на русском и английском,
+# Подключает в Prowlarr ПУБЛИЧНЫЕ источники фильмов и сериалов (без регистрации) на русском и английском,
 # которые сейчас открываются. Неработающие пропускает. Потом передаёт их в Radarr.
 # Запуск на pve от root: prowlarr-public   (можно повторять — уже добавленные не дублируются)
 import json, re, subprocess, sys, urllib.request, urllib.error
@@ -44,10 +44,10 @@ def cats(i):
 
 
 def for_movies(i):
-    """Только источники с фильмами (категория 2000) и без «взрослых» сайтов."""
+    """Только источники с фильмами (2000) или сериалами (5000) и без «взрослых» сайтов."""
     c = cats(i)
     name = (i.get("name") or "") + " " + (i.get("definitionName") or "")
-    return any(2000 <= x < 3000 for x in c) and not ADULT.search(name)
+    return any(2000 <= x < 3000 or 5000 <= x < 6000 for x in c) and not ADULT.search(name)
 
 
 # уборка: всё, что не про кино (игры, софт, музыка, аниме-фансабы) и «взрослое» — удаляем
@@ -76,4 +76,4 @@ for s in schema:
     except Exception as e:
         print("  -", name, f"({e.__class__.__name__})")
 api("POST", "/command", {"name": "ApplicationIndexerSync"})
-print(f"Готово: добавлено {ok}, всего источников {len(have) + ok}. Переданы в Radarr.")
+print(f"Готово: добавлено {ok}, всего источников {len(have) + ok}. Переданы в Radarr и Sonarr.")
