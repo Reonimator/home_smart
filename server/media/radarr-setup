@@ -88,6 +88,14 @@ def why():
             print("      ", r["title"][:100], "—", "; ".join(r.get("rejections") or ["подходит"])[:150])
 
 
+if sys.argv[1:] == ["cf"]:
+    for c in api("GET", "/customformat"):
+        print(c["id"], c["name"])
+        for sp in c.get("specifications") or []:
+            print("   ", sp.get("implementation"), sp.get("negate"), sp.get("required"),
+                  json.dumps([f.get("value") for f in sp.get("fields") or []], ensure_ascii=False))
+    sys.exit(0)
+
 if sys.argv[1:2] == ["parse"]:
     # radarr-setup parse "название раздачи" — как Radarr её понимает
     r = api("GET", "/parse?title=" + urllib.request.quote(" ".join(sys.argv[2:])))
