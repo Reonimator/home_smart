@@ -81,10 +81,10 @@ def why():
         for r in rel:
             by[r.get("indexer") or "?"] = by.get(r.get("indexer") or "?", 0) + 1
         print("    источники:", ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])))
-        ru = [r["title"] for r in rel if re.search(r"[а-яА-ЯёЁ]", r.get("title") or "")]
+        ru = [r for r in rel if re.search(r"[а-яА-ЯёЁ]", r.get("title") or "")]
         print(f"    с русскими буквами в названии: {len(ru)}")
-        for t in ru[:3]:
-            print("      ", t[:120])
+        for r in ru[:4]:
+            print("      ", r["title"][:100], "—", "; ".join(r.get("rejections") or ["подходит"])[:150])
 
 
 if sys.argv[1:] == ["why"]:
@@ -129,7 +129,8 @@ if changed:
     print(f"размер фильма: не больше {MAX_MB_MIN} МБ/мин (~12 ГБ на 2,5 ч)")
 
 # Русская озвучка обязательна, 1080p HEVC — в приоритете.
-RU_RE = r"(?i)(\brus\b|russian|дубл|многоголос|двухголос|одноголос|профессиональн|\bmvo\b|\bdvo\b|\bavo\b|лиценз|\bru\b)"
+# кириллица в названии = раздача с русского трекера (там почти всегда русская дорожка); «| D |», «D, P» — метки дубляжа/многоголосого
+RU_RE = r"(?i)([а-яё]|\|\s*[DPA](,\s*[DPA])*\s*(\||$)|\brus\b|russian|дубл|многоголос|двухголос|одноголос|профессиональн|\bmvo\b|\bdvo\b|\bavo\b|лиценз|\bru\b)"
 CFS = {
     "Русская озвучка": (100, [
         {"name": "в названии", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
