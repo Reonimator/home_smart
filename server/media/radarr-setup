@@ -149,8 +149,10 @@ if changed:
     print(f"размер фильма: не больше {MAX_MB_MIN} МБ/мин (~12 ГБ на 2,5 ч)")
 
 # Русская озвучка обязательна, 1080p HEVC — в приоритете.
-# кириллица в названии = раздача с русского трекера (там почти всегда русская дорожка); «| D |», «D, P» — метки дубляжа/многоголосого
-RU_RE = r"(?i)([а-яё]|\|\s*[DPA](,\s*[DPA])*\s*(\||$)|\brus\b|russian|дубл|многоголос|двухголос|одноголос|профессиональн|\bmvo\b|\bdvo\b|\bavo\b|лиценз|\bru\b)"
+# Radarr сверяет формат по названию без кириллицы, поэтому русские слова («Дубляж», «от») не ловятся.
+# Ловим латиницей: rus/russian, метки MVO/DVO/AVO и русские группы релизеров (seleZen, DoMiNo, MovieDalen и др.).
+RU_GROUPS = r"selezen|domino|moviedalen|lostfilm|newstudio|hdrezka|rezka|jaskier|coldfilm|baibako|alexfilm|kerob|rudub|generalfilm|exkinoray|ollandgroup|hqclub|mediaclub|hdgroup|amedia|rutracker|rutor|nnmclub|kinozal|megapeer|rumedia|qqss44|ultradox"
+RU_RE = r"(?i)(\brus\b|\brussian\b|\bmvo\b|\bdvo\b|\bavo\b|\b(" + RU_GROUPS + r")\b|[а-яё])"
 CFS = {
     "Русская озвучка": (100, [
         {"name": "в названии", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
