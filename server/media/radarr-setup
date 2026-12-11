@@ -66,6 +66,7 @@ def why():
             q = queue[m["id"]]
             left = q.get("sizeleft") or 0
             print(f"{name}: качается, осталось {left / 2**30:.1f} ГБ, статус {q.get('status')}")
+            print("      ", (q.get("title") or "")[:120])
             continue
         st = m.get("status")
         rel = api("GET", f"/release?movieId={m['id']}") or []
@@ -86,6 +87,16 @@ def why():
         for r in ru[:4]:
             print("      ", r["title"][:100], "—", "; ".join(r.get("rejections") or ["подходит"])[:150])
 
+
+if sys.argv[1:2] == ["parse"]:
+    # radarr-setup parse "название раздачи" — как Radarr её понимает
+    r = api("GET", "/parse?title=" + urllib.request.quote(" ".join(sys.argv[2:])))
+    pm = r.get("parsedMovieInfo") or {}
+    for k in ("movieTitles", "simpleReleaseTitle", "releaseTitle", "languages", "quality", "releaseGroup"):
+        print(k, ":", json.dumps(pm.get(k), ensure_ascii=False)[:200])
+    print("customFormats :", [c.get("name") for c in r.get("customFormats") or []])
+    print("customFormatScore :", r.get("customFormatScore"))
+    sys.exit(0)
 
 if sys.argv[1:] == ["why"]:
     why()
