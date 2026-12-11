@@ -77,6 +77,14 @@ def why():
         print(f"{name}: статус фильма {st}, раздач найдено {len(rel)}, подходят {len(ok)}")
         for x, n in sorted(reasons.items(), key=lambda kv: -kv[1])[:4]:
             print(f"    {n} × {x[:110]}")
+        by = {}
+        for r in rel:
+            by[r.get("indexer") or "?"] = by.get(r.get("indexer") or "?", 0) + 1
+        print("    источники:", ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])))
+        ru = [r["title"] for r in rel if re.search(r"[а-яА-ЯёЁ]", r.get("title") or "")]
+        print(f"    с русскими буквами в названии: {len(ru)}")
+        for t in ru[:3]:
+            print("      ", t[:120])
 
 
 if sys.argv[1:] == ["why"]:
