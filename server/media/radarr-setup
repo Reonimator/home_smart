@@ -152,11 +152,13 @@ if changed:
 # Radarr сверяет формат по названию без кириллицы, поэтому русские слова («Дубляж», «от») не ловятся.
 # Ловим латиницей: rus/russian, метки MVO/DVO/AVO и русские группы релизеров (seleZen, DoMiNo, MovieDalen и др.).
 RU_GROUPS = r"selezen|domino|moviedalen|lostfilm|newstudio|hdrezka|rezka|jaskier|coldfilm|baibako|alexfilm|kerob|rudub|generalfilm|exkinoray|ollandgroup|hqclub|mediaclub|hdgroup|amedia|rutracker|rutor|nnmclub|kinozal|megapeer|rumedia|qqss44|ultradox"
-RU_RE = r"(?i)(\brus\b|\brussian\b|\bmvo\b|\bdvo\b|\bavo\b|\b(" + RU_GROUPS + r")\b|[а-яё])"
+RU_RE = r"(?i)(\brus\b|\brussian\b|\bmvo\b|\bdvo\b|\bavo\b|\b(" + RU_GROUPS + r")\b)"
 CFS = {
     "Русская озвучка": (100, [
         {"name": "в названии", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
          "fields": [{"name": "value", "value": RU_RE}]},
+        {"name": "русские релизеры", "implementation": "ReleaseTitleSpecification", "negate": False, "required": False,
+         "fields": [{"name": "value", "value": r"(?i)(" + RU_GROUPS + r")"}]},
     ] + ([{"name": "язык", "implementation": "LanguageSpecification", "negate": False, "required": False,
            "fields": [{"name": "value", "value": ru}]}] if ru is not None else [])),
     "HEVC": (20, [
