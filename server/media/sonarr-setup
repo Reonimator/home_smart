@@ -43,6 +43,7 @@ CT = find_ct()
 
 
 def ct_sh(ct, cmd):
+    print("  …", cmd[:60], flush=True) if os.environ.get("DEBUG") else None
     return sh("pct", "exec", ct, "--", "sh", "-c", cmd)
 
 
@@ -320,7 +321,7 @@ if os.path.isdir("/etc/systemd/system"):
 sync_russian()
 
 # 10. метаданные сериалов (skyhook) — бывает закрыт для РФ
-code = ct_sh(CT, "curl -s -o /dev/null -w '%{http_code}' https://skyhook.sonarr.tv/v1/tvdb/shows/en/81189 || echo 000")
+code = ct_sh(CT, "curl -s -m 15 -o /dev/null -w '%{http_code}' https://skyhook.sonarr.tv/v1/tvdb/shows/en/81189 || echo 000")
 if code != "200":
     print(f"ВНИМАНИЕ: сервер данных о сериалах skyhook.sonarr.tv ответил {code}. "
           f"Добавь контейнер Sonarr ({ip}) в VPN-политику роутера, как Radarr и Prowlarr.")
