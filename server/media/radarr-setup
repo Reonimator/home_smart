@@ -9,6 +9,7 @@
 #    (таймер radarr-ru раз в 10 мин: radarr-setup sync).
 # В конце печатает адрес и ключ Radarr для Seerr. Запуск на pve: radarr-setup
 # radarr-setup requeue — убрать текущие закачки вместе с файлами; radarr-setup search — искать заказанное заново.
+# radarr-setup why — почему заказанное не качается (что нашлось и чем не подошло).
 import json, os, re, subprocess, sys, urllib.request
 
 CT = "105"
@@ -53,6 +54,34 @@ def sync_russian():
     if ids:
         api("POST", "/command", {"name": "MoviesSearch", "movieIds": ids})
 
+
+def why():
+    """Для каждого заказанного, но не скачанного фильма: что нашлось и почему не взято."""
+    queue = {q.get("movieId"): q for q in (api("GET", "/queue?pageSize=200") or {}).get("records", [])}
+    for m in api("GET", "/movie"):
+        if m.get("hasFile") or not m.get("monitored"):
+            continue
+        name = f"{m.get('title')} ({m.get('year')})"
+        if m["id"] in queue:
+            q = queue[m["id"]]
+            left = q.get("sizeleft") or 0
+            print(f"{name}: качается, осталось {left / 2**30:.1f} ГБ, статус {q.get('status')}")
+            continue
+        st = m.get("status")
+        rel = api("GET", f"/release?movieId={m['id']}") or []
+        ok = [r for r in rel if not r.get("rejected")]
+        reasons = {}
+        for r in rel:
+            for x in r.get("rejections") or []:
+                reasons[x] = reasons.get(x, 0) + 1
+        print(f"{name}: статус фильма {st}, раздач найдено {len(rel)}, подходят {len(ok)}")
+        for x, n in sorted(reasons.items(), key=lambda kv: -kv[1])[:4]:
+            print(f"    {n} × {x[:110]}")
+
+
+if sys.argv[1:] == ["why"]:
+    why()
+    sys.exit(0)
 
 if sys.argv[1:] == ["sync"]:
     sync_russian()
