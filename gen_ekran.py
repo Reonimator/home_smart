@@ -736,7 +736,7 @@ A('''
             width: 340
             height: 340
             min_value: 30
-            max_value: 70
+            max_value: 80
             value: 50
             adjustable: true
             arc_width: 26
