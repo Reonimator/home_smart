@@ -133,18 +133,29 @@ def score(r, eps):
     return s
 
 
+CACHE = {}
+
+
+def search_all(titles):
+    key = tuple(titles)
+    if key not in CACHE:
+        res = {}
+        for name in titles[:2]:
+            for q in (name, f"{name} сезон"):
+                try:
+                    found = prowlarr("/search?type=search&limit=100&query=" + urllib.parse.quote(q)) or []
+                except Exception as e:
+                    print("    поиск не удался:", q, e)
+                    continue
+                for r in found:
+                    res[r.get("guid") or r.get("downloadUrl")] = r
+        CACHE[key] = res
+    return CACHE[key]
+
+
 def candidates(sr, titles, sn, eps, nseasons):
     year = sr.get("year")
-    res = {}
-    for name in titles:
-        for q in (f"{name} {sn} сезон", f"{name} сезон {sn}", name):
-            try:
-                found = prowlarr("/search?type=search&limit=100&query=" + urllib.parse.quote(q)) or []
-            except Exception as e:
-                print("    поиск не удался:", q, e)
-                continue
-            for r in found:
-                res[r.get("guid") or r.get("downloadUrl")] = r
+    res = search_all(titles)
     out = []
     keys = [norm(t) for t in titles]
     for r in res.values():
@@ -163,10 +174,26 @@ def candidates(sr, titles, sn, eps, nseasons):
         sc = score(r, eps * max(1, len(ss)))
         if sc is None:
             continue
-        sc -= 2 if len(ss) > 1 else 0
+        sc -= 5 if len(ss) > 1 else 0          # паки на много сезонов — в последнюю очередь
+        if (r.get("size") or 0) > free_bytes() - 20 * 2**30:
+            continue                           # не влезет на диск (оставляем 20 ГБ запаса)
         out.append((sc, r, ss or {sn}))
     out.sort(key=lambda x: -x[0])
     return out
+
+
+def free_bytes():
+    st = os.statvfs("/srv/media")
+    return st.f_bavail * st.f_frsize
+
+
+def qbit_torrents():
+    info = sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "30",
+              QBIT + "/api/v2/torrents/info?category=ru-series")
+    try:
+        return json.loads(info or "[]")
+    except ValueError:
+        return []
 
 
 def qbit_add(link, savepath):
@@ -207,7 +234,12 @@ def safe(s):
     return re.sub(r'[\\/:*?"<>|]+', " ", s).strip()
 
 
+TORRENTS = []
+
+
 def run(grab):
+    global TORRENTS
+    TORRENTS = qbit_torrents()
     st = load_state()
     queue = (sonarr("GET", "/queue?pageSize=500") or {}).get("records", [])
     busy = {(q.get("seriesId"), (q.get("episode") or {}).get("seasonNumber", q.get("seasonNumber"))) for q in queue}
@@ -235,7 +267,13 @@ def run(grab):
             continue
         folder = f"{safe(titles[0])} ({sr.get('year')}) [tmdbid-{sr.get('tmdbId')}]" if sr.get("tmdbId") \
             else f"{safe(titles[0])} ({sr.get('year')})"
-        print(f"{titles[0]} ({sr.get('year')}) — ищу сезоны {[x['seasonNumber'] for x in todo]}")
+        active = [t for t in TORRENTS if t.get("progress", 0) < 1
+                  and (t.get("save_path") or "").startswith(f"{SERIALS}/{folder}")]
+        if active and grab:
+            print(f"{titles[0]}: ещё качается предыдущий сезон — следующий потом")
+            continue
+        print(f"{titles[0]} ({sr.get('year')}) — ищу сезоны {[x['seasonNumber'] for x in todo]}, "
+              f"свободно на диске {free_bytes() / 2**30:.0f} ГБ")
         done = set()
         for x in todo:
             sn = x["seasonNumber"]
@@ -264,18 +302,14 @@ def run(grab):
                     if y["seasonNumber"] in ss:
                         y["monitored"] = False
                 changed = True
+                break                            # по одному сезону за раз: диск не резиновый
             else:
                 print("    qBittorrent не принял:", res[:200])
         if grab and done:
             sonarr("PUT", f"/series/{sr['id']}", sr)
             save_state(st)
     # готовые закачки — обновить Jellyfin
-    info = sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "30",
-              QBIT + "/api/v2/torrents/info?category=ru-series")
-    try:
-        tors = json.loads(info or "[]")
-    except ValueError:
-        tors = []
+    tors = qbit_torrents()
     fin = st.setdefault("_finished", [])
     new = [t["hash"] for t in tors if t.get("progress", 0) >= 1 and t["hash"] not in fin]
     if new and grab:
