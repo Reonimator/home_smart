@@ -11,6 +11,7 @@
 # Запуск на pve: sonarr-setup        (можно повторять)
 # sonarr-setup sync — сериалы на русском перевести в профиль без требования озвучки (таймер sonarr-ru)
 # sonarr-setup key  — показать ключ Sonarr
+# sonarr-setup why  — почему сериал не качается
 import json, os, re, subprocess, sys, time, urllib.error, urllib.request
 
 MEDIA_HOST = "/srv/media"
@@ -127,6 +128,46 @@ def sync_russian():
 
 if sys.argv[1:] == ["sync"]:
     sync_russian()
+    sys.exit(0)
+def why():
+    """Что с каждым сериалом: сколько серий есть, что качается, что нашлось и почему не взято."""
+    queue = (api("GET", "/queue?pageSize=200") or {}).get("records", [])
+    profs = {p["id"]: p["name"] for p in api("GET", "/qualityprofile")}
+    series = api("GET", "/series")
+    if not series:
+        print("в Sonarr нет ни одного сериала — Seerr его не передал (удали запрос в Seerr и закажи заново)")
+    for sr in series:
+        st = sr.get("statistics") or {}
+        lang = (sr.get("originalLanguage") or {}).get("name")
+        print(f"{sr.get('title')} ({sr.get('year')}): серий {st.get('episodeFileCount', 0)} из {st.get('episodeCount', 0)}, "
+              f"профиль {profs.get(sr.get('qualityProfileId'))}, язык оригинала {lang}, "
+              f"{'следит' if sr.get('monitored') else 'НЕ следит'}")
+        q = [x for x in queue if x.get("seriesId") == sr["id"]]
+        for x in q[:3]:
+            print(f"    качается: {(x.get('title') or '')[:90]}, осталось {(x.get('sizeleft') or 0) / 2**30:.1f} ГБ, {x.get('status')}")
+        if q:
+            continue
+        seasons = [x["seasonNumber"] for x in sr.get("seasons", []) if x.get("monitored") and x["seasonNumber"] > 0]
+        for sn in seasons[:1]:
+            rel = api("GET", f"/release?seriesId={sr['id']}&seasonNumber={sn}") or []
+            ok = [r for r in rel if not r.get("rejected")]
+            print(f"    сезон {sn}: раздач найдено {len(rel)}, подходят {len(ok)}")
+            reasons, by = {}, {}
+            for r in rel:
+                by[r.get("indexer") or "?"] = by.get(r.get("indexer") or "?", 0) + 1
+                for x in r.get("rejections") or []:
+                    reasons[x] = reasons.get(x, 0) + 1
+            for x, n in sorted(reasons.items(), key=lambda kv: -kv[1])[:4]:
+                print(f"      {n} × {x[:110]}")
+            print("      источники:", ", ".join(f"{k} {v}" for k, v in sorted(by.items(), key=lambda kv: -kv[1])) or "нет")
+            for r in rel[:4]:
+                print("       ", (r.get("title") or "")[:90], "—", "; ".join(r.get("rejections") or ["подходит"])[:120])
+    idx = api("GET", "/indexer")
+    print("источников в Sonarr:", len(idx), "—", ", ".join(i["name"] for i in idx))
+
+
+if sys.argv[1:] == ["why"]:
+    why()
     sys.exit(0)
 if sys.argv[1:] == ["key"]:
     print(KEY)
