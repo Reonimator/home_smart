@@ -110,9 +110,7 @@ exit
 
 ### 6. Timeweb
 
-Неделю держать как запасной (служба остановлена, данные на месте).
-Откат: A-запись `lic` обратно на Timeweb и `systemctl start licsrv` там.
-Потом: `systemctl disable licsrv` и убрать блок `lic.reoni.ru` из Caddyfile Timeweb.
+Сделано 14.12.2026: блок `lic.reoni.ru` убран из Caddyfile Timeweb, код и служба удалены, данные `/var/lib/licsrv` оставлены там архивом.
 
 ## Резервная копия
 
