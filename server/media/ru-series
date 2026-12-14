@@ -206,6 +206,27 @@ def qbit_add(link, savepath):
     return out.strip()
 
 
+def accepted(res):
+    """qBittorrent 4 отвечает «Ok.», qBittorrent 5 — JSON со счётчиками (pending — ссылка ещё скачивается)."""
+    if res.lower().startswith("ok"):
+        return True
+    try:
+        j = json.loads(res)
+        return (j.get("success_count") or 0) + (j.get("pending_count") or 0) > 0
+    except ValueError:
+        return False
+
+
+def has_files(folder, sn):
+    """Сезон уже лежит на диске (например, докачался раньше) — второй раз не качаем."""
+    host = SERIALS.replace("/mnt/media", "/srv/media") + "/" + folder
+    for d in (f"{host}/Season {sn:02d}", host):
+        if os.path.isdir(d) and any(f.lower().endswith((".mkv", ".mp4", ".avi", ".m4v", ".ts"))
+                                    for _, _, fs in os.walk(d) for f in fs):
+            return d.endswith(f"Season {sn:02d}")
+    return False
+
+
 def jellyfin_refresh():
     key = ""
     if os.path.exists("/etc/media-sort.conf"):
@@ -280,6 +301,10 @@ def run(grab):
             sn = x["seasonNumber"]
             if sn in done:
                 continue
+            if has_files(folder, sn):
+                st.setdefault(str(sr["id"]), {})[str(sn)] = {"title": "уже на диске", "at": now.isoformat()}
+                changed = True
+                continue
             eps = (x.get("statistics") or {}).get("totalEpisodeCount") or 0
             c = candidates(sr, titles, sn, eps, len(seasons))
             if not c:
@@ -294,7 +319,7 @@ def run(grab):
             link = r.get("magnetUrl") or r.get("downloadUrl")
             path = f"{SERIALS}/{folder}" + (f"/Season {sn:02d}" if len(ss) == 1 else "")
             res = qbit_add(link, path)
-            if res.lower().startswith("ok"):
+            if accepted(res):
                 print(f"    -> качается в {path}")
                 for s in ss:
                     st.setdefault(str(sr["id"]), {})[str(s)] = {"title": r["title"], "at": now.isoformat()}
