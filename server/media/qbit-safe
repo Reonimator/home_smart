@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# Защита закачек: qBittorrent не скачивает из раздач программы, ярлыки, скрипты и архивы —
+# только видео, звук, субтитры и картинки. Так «Фильм.mkv.exe» и подобное на сервер не попадут.
+# Запуск на pve: qbit-safe        (можно повторять)
+import json, subprocess, sys
+
+QBIT = "http://192.168.1.125:8090"
+BAD = ["*.exe", "*.com", "*.scr", "*.bat", "*.cmd", "*.msi", "*.msp", "*.lnk", "*.url", "*.pif",
+       "*.vbs", "*.vbe", "*.js", "*.jse", "*.wsf", "*.wsh", "*.ps1", "*.psm1", "*.hta", "*.cpl",
+       "*.jar", "*.apk", "*.dll", "*.sys", "*.reg", "*.sh", "*.desktop", "*.zip", "*.rar", "*.7z",
+       "*.cab", "*.html", "*.htm", "*.svg", "*.pdf", "*.doc", "*.docm", "*.xls", "*.xlsm", "*.torrent"]
+
+
+def sh(*a):
+    return subprocess.run(list(a), capture_output=True, text=True).stdout.strip()
+
+
+ct = next((l.split()[0] for l in sh("pct", "list").splitlines()[1:] if l.split() and l.split()[-1].lower() == "sonarr"), None)
+if not ct:
+    sys.exit("нет контейнера sonarr (через него идут запросы к qBittorrent без пароля)")
+
+
+def qbit(*args):
+    return sh("pct", "exec", ct, "--", "curl", "-s", "-m", "30", *args)
+
+
+prefs = {"excluded_file_names_enabled": True, "excluded_file_names": "\n".join(BAD)}
+r = qbit("-X", "POST", QBIT + "/api/v2/app/setPreferences", "--form-string", "json=" + json.dumps(prefs))
+cur = json.loads(qbit(QBIT + "/api/v2/app/preferences") or "{}")
+if cur.get("excluded_file_names_enabled"):
+    print("qBittorrent: не скачивает", len(BAD), "опасных типов файлов (exe, lnk, скрипты, архивы и т.п.)")
+else:
+    sys.exit("qBittorrent не принял настройку: " + (r or "нет ответа"))
+
+# что уже лежит на диске с кино (только показать, ничего не удаляет)
+names = []
+for b in BAD:
+    names += ["-o", "-iname", b] if names else ["-iname", b]
+found = sh("find", "/srv/media", "-type", "f", "(", *names, ")")
+if found:
+    print("Уже на диске (проверь и удали лишнее):")
+    print(found)
+else:
+    print("на диске с кино таких файлов нет")
