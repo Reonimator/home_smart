@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# Сериалы, которые Sonarr не может найти (российские и с русскими названиями раздач):
+# ищет сезон по РУССКОМУ названию через Prowlarr на русских трекерах и сам ставит в qBittorrent
+# прямо в /mnt/media/serials/<Название (год)> [tmdbid-…]/Season NN — Jellyfin подхватит.
+#
+#   ru-series          — только показать, что нашлось бы (ничего не качает)
+#   ru-series grab     — поставить на закачку (это делает таймер раз в 30 мин)
+#   ru-series install  — поставить таймер
+#
+# Берёт сериалы из Sonarr, у которых в сезоне нет ни одной серии и ничего не качается,
+# добавленные больше 2 ч назад (сначала даём шанс самому Sonarr). После закачки сезон в Sonarr
+# снимается со слежения, чтобы он не качал второй раз.
+import json, math, os, re, subprocess, sys, time, urllib.parse, urllib.request
+from datetime import datetime, timezone
+
+SONARR_CT, PROWLARR_CT, SEERR_CT = None, "106", "110"
+PROWLARR = "http://192.168.1.63:9696/prowlarr"
+SEERR = "http://192.168.1.86:5055"
+QBIT = "http://192.168.1.125:8090"
+JF = "http://192.168.1.139:8096"
+SERIALS = "/mnt/media/serials"
+STATE = "/var/lib/ru-series/state.json"
+WAIT_H = 2
+MAX_GB_EP = 4.0
+
+
+def sh(*a):
+    return subprocess.run(list(a), capture_output=True, text=True).stdout.strip()
+
+
+def ct_sh(ct, cmd):
+    return sh("pct", "exec", ct, "--", "sh", "-c", cmd)
+
+
+def find_ct(name):
+    for line in sh("pct", "list").splitlines()[1:]:
+        p = line.split()
+        if p and p[-1].lower() == name:
+            return p[0]
+    sys.exit("нет контейнера " + name)
+
+
+def xml_key(ct, pattern):
+    path = ct_sh(ct, f"find / -name config.xml -path '{pattern}' -not -path '/proc/*' 2>/dev/null | head -1")
+    m = re.search(r"<ApiKey>([^<]+)</ApiKey>", ct_sh(ct, f"cat '{path}'") if path else "")
+    return m.group(1) if m else None
+
+
+def req(url, headers=None, method="GET", body=None, timeout=90):
+    data = json.dumps(body).encode() if body is not None else None
+    r = urllib.request.Request(url, data=data, method=method,
+                               headers={"Content-Type": "application/json", **(headers or {})})
+    with urllib.request.urlopen(r, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+SONARR_CT = find_ct("sonarr")
+SIP = ct_sh(SONARR_CT, "hostname -I").split(" ")[0]
+SKEY = xml_key(SONARR_CT, "*sonarr*")
+PKEY = xml_key(PROWLARR_CT, "*rowlarr*")
+sonarr = lambda m, p, b=None: req(f"http://{SIP}:8989/api/v3{p}", {"X-Api-Key": SKEY}, m, b)
+prowlarr = lambda p: req(PROWLARR + "/api/v1" + p, {"X-Api-Key": PKEY}, timeout=180)
+
+
+def seerr_key():
+    path = ct_sh(SEERR_CT, "grep -l '\"main\"' $(find / -name settings.json -not -path '/proc/*' "
+                           "-not -path '*/node_modules/*' 2>/dev/null) 2>/dev/null | head -1")
+    try:
+        return json.loads(ct_sh(SEERR_CT, f"cat '{path}'"))["main"]["apiKey"]
+    except Exception:
+        return None
+
+
+SEERR_KEY = seerr_key()
+
+
+def ru_titles(sr):
+    """Русское название из Seerr (TMDB, язык ru) + запасные из Sonarr."""
+    out = []
+    if SEERR_KEY and sr.get("tmdbId"):
+        try:
+            t = req(f"{SEERR}/api/v1/tv/{sr['tmdbId']}?language=ru", {"X-Api-Key": SEERR_KEY})
+            for k in ("name", "originalName"):
+                if t.get(k) and re.search(r"[а-яё]", t[k], re.I):
+                    out.append(t[k])
+        except Exception:
+            pass
+    for a in sr.get("alternateTitles") or []:
+        if re.search(r"[а-яё]", a.get("title") or "", re.I):
+            out.append(a["title"])
+    seen, res = set(), []
+    for t in out:
+        if norm(t) not in seen:
+            seen.add(norm(t))
+            res.append(t)
+    return res
+
+
+def norm(s):
+    s = (s or "").lower().replace("ё", "е")
+    return re.sub(r"[^0-9a-zа-я]+", " ", s).strip()
+
+
+def seasons_in(title):
+    """Какие сезоны в раздаче: {1}, {1,2,3} или пусто, если не указано."""
+    t = title.lower()
+    found = set()
+    for m in re.finditer(r"(?:сезон[ыа]?|season|\bs(?=\d))\s*[:№]?\s*(\d{1,2})(?!\d)(?:\s*[-–]\s*(\d{1,2})(?!\d))?(?!\s*(?:из|сер|эп|[-–]\s*\d))", t):
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        found |= set(range(a, b + 1)) if b >= a and b - a < 30 else {a}
+    for m in re.finditer(r"(?<!\d)(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\s*(?:-?й\s*)?сезон", t):
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        found |= set(range(a, b + 1)) if b >= a and b - a < 30 else {a}
+    return found
+
+
+def score(r, eps):
+    t = (r.get("title") or "").lower()
+    if re.search(r"\b(camrip|ts|telesync|трейлер|trailer)\b", t):
+        return None
+    gb = (r.get("size") or 0) / 2**30
+    if eps and gb > eps * MAX_GB_EP:
+        return None
+    seed = r.get("seeders") or 0
+    if seed < 1:
+        return None
+    s = math.log2(seed + 1)
+    s += 4 if "1080" in t else 2 if "720" in t else 0
+    s += 1 if re.search(r"x265|hevc|h\.?265", t) else 0
+    s += 1 if re.search(r"web-?dl|webrip", t) else 0
+    s -= 3 if "2160" in t or "4k" in t else 0
+    return s
+
+
+def candidates(sr, titles, sn, eps, nseasons):
+    year = sr.get("year")
+    res = {}
+    for name in titles:
+        for q in (f"{name} {sn} сезон", f"{name} сезон {sn}", name):
+            try:
+                found = prowlarr("/search?type=search&limit=100&query=" + urllib.parse.quote(q)) or []
+            except Exception as e:
+                print("    поиск не удался:", q, e)
+                continue
+            for r in found:
+                res[r.get("guid") or r.get("downloadUrl")] = r
+    out = []
+    keys = [norm(t) for t in titles]
+    for r in res.values():
+        t = r.get("title") or ""
+        nt = norm(t)
+        if not re.search(r"[а-яё]", t, re.I) or not any(k and k in nt for k in keys):
+            continue
+        ys = [int(y) for y in re.findall(r"\b(19\d\d|20\d\d)\b", t)]
+        if year and ys and not any(abs(y - year) <= 1 or y > year for y in ys):
+            continue
+        ss = seasons_in(t)
+        if ss and sn not in ss:
+            continue
+        if not ss and nseasons > 1:
+            continue
+        sc = score(r, eps * max(1, len(ss)))
+        if sc is None:
+            continue
+        sc -= 2 if len(ss) > 1 else 0
+        out.append((sc, r, ss or {sn}))
+    out.sort(key=lambda x: -x[0])
+    return out
+
+
+def qbit_add(link, savepath):
+    # из контейнера Sonarr: его адрес в белом списке qBittorrent, пароль не нужен
+    out = sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "60", "-X", "POST", QBIT + "/api/v2/torrents/add",
+             "--form-string", "urls=" + link, "--form-string", "savepath=" + savepath,
+             "--form-string", "category=ru-series", "--form-string", "contentLayout=NoSubfolder",
+             "--form-string", "autoTMM=false")
+    return out.strip()
+
+
+def jellyfin_refresh():
+    key = ""
+    if os.path.exists("/etc/media-sort.conf"):
+        for line in open("/etc/media-sort.conf", encoding="utf-8"):
+            if line.startswith("JELLYFIN_KEY="):
+                key = line.split("=", 1)[1].strip()
+    if key:
+        try:
+            req(JF + "/Library/Refresh", {"Authorization": f'MediaBrowser Token="{key}"'}, "POST")
+        except Exception:
+            pass
+
+
+def load_state():
+    try:
+        return json.load(open(STATE))
+    except Exception:
+        return {}
+
+
+def save_state(st):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    json.dump(st, open(STATE, "w"), ensure_ascii=False, indent=1)
+
+
+def safe(s):
+    return re.sub(r'[\\/:*?"<>|]+', " ", s).strip()
+
+
+def run(grab):
+    st = load_state()
+    queue = (sonarr("GET", "/queue?pageSize=500") or {}).get("records", [])
+    busy = {(q.get("seriesId"), (q.get("episode") or {}).get("seasonNumber", q.get("seasonNumber"))) for q in queue}
+    busy_series = {q.get("seriesId") for q in queue}
+    now = datetime.now(timezone.utc)
+    changed = False
+    for sr in sonarr("GET", "/series"):
+        if not sr.get("monitored"):
+            continue
+        added = sr.get("added")
+        if added:
+            age_h = (now - datetime.fromisoformat(added.replace("Z", "+00:00"))).total_seconds() / 3600
+            if age_h < WAIT_H and grab:
+                continue
+        seasons = [x for x in sr.get("seasons", []) if x["seasonNumber"] > 0]
+        todo = [x for x in seasons if x.get("monitored")
+                and (x.get("statistics") or {}).get("episodeFileCount", 0) == 0
+                and (sr["id"], x["seasonNumber"]) not in busy and sr["id"] not in busy_series
+                and str(x["seasonNumber"]) not in st.get(str(sr["id"]), {})]
+        if not todo:
+            continue
+        titles = ru_titles(sr)
+        if not titles:
+            print(f"{sr['title']}: нет русского названия — пропускаю")
+            continue
+        folder = f"{safe(titles[0])} ({sr.get('year')}) [tmdbid-{sr.get('tmdbId')}]" if sr.get("tmdbId") \
+            else f"{safe(titles[0])} ({sr.get('year')})"
+        print(f"{titles[0]} ({sr.get('year')}) — ищу сезоны {[x['seasonNumber'] for x in todo]}")
+        done = set()
+        for x in todo:
+            sn = x["seasonNumber"]
+            if sn in done:
+                continue
+            eps = (x.get("statistics") or {}).get("totalEpisodeCount") or 0
+            c = candidates(sr, titles, sn, eps, len(seasons))
+            if not c:
+                print(f"    сезон {sn}: подходящих раздач нет")
+                continue
+            for sc, r, ss in c[:3]:
+                print(f"    сезон {sn}: {r['title'][:100]} | {r.get('indexer')} | "
+                      f"{(r.get('size') or 0) / 2**30:.1f} ГБ | сидов {r.get('seeders')} | оценка {sc:.1f}")
+            if not grab:
+                continue
+            sc, r, ss = c[0]
+            link = r.get("magnetUrl") or r.get("downloadUrl")
+            path = f"{SERIALS}/{folder}" + (f"/Season {sn:02d}" if len(ss) == 1 else "")
+            res = qbit_add(link, path)
+            if res.lower().startswith("ok"):
+                print(f"    -> качается в {path}")
+                for s in ss:
+                    st.setdefault(str(sr["id"]), {})[str(s)] = {"title": r["title"], "at": now.isoformat()}
+                    done.add(s)
+                for y in sr["seasons"]:          # Sonarr больше не ищет эти сезоны
+                    if y["seasonNumber"] in ss:
+                        y["monitored"] = False
+                changed = True
+            else:
+                print("    qBittorrent не принял:", res[:200])
+        if grab and done:
+            sonarr("PUT", f"/series/{sr['id']}", sr)
+            save_state(st)
+    # готовые закачки — обновить Jellyfin
+    info = sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "30",
+              QBIT + "/api/v2/torrents/info?category=ru-series")
+    try:
+        tors = json.loads(info or "[]")
+    except ValueError:
+        tors = []
+    fin = st.setdefault("_finished", [])
+    new = [t["hash"] for t in tors if t.get("progress", 0) >= 1 and t["hash"] not in fin]
+    if new and grab:
+        fin.extend(new)
+        save_state(st)
+        jellyfin_refresh()
+        print("готово серий-раздач:", len(new), "— Jellyfin обновлён")
+    elif changed:
+        save_state(st)
+
+
+if sys.argv[1:] == ["install"]:
+    me = os.path.realpath(sys.argv[0])
+    open("/etc/systemd/system/ru-series.service", "w").write(
+        f"[Unit]\nDescription=Сериалы по русскому названию\n[Service]\nType=oneshot\nExecStart={me} grab\n")
+    open("/etc/systemd/system/ru-series.timer", "w").write(
+        "[Timer]\nOnBootSec=10min\nOnUnitActiveSec=30min\n[Install]\nWantedBy=timers.target\n")
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "enable", "--now", "ru-series.timer")
+    print("таймер ru-series: раз в 30 минут")
+    sys.exit(0)
+
+run(grab=sys.argv[1:] == ["grab"])
