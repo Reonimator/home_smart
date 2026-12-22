@@ -197,12 +197,18 @@ def qbit_torrents():
         return []
 
 
+def qbit_post(action, h, *extra):
+    sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "30", "-X", "POST", QBIT + "/api/v2/torrents/" + action,
+       "--form-string", "hashes=" + h, *extra)
+
+
 def qbit_add(link, savepath):
     # из контейнера Sonarr: его адрес в белом списке qBittorrent, пароль не нужен
     out = sh("pct", "exec", SONARR_CT, "--", "curl", "-s", "-m", "60", "-X", "POST", QBIT + "/api/v2/torrents/add",
              "--form-string", "urls=" + link, "--form-string", "savepath=" + savepath,
              "--form-string", "category=ru-series", "--form-string", "contentLayout=NoSubfolder",
-             "--form-string", "autoTMM=false")
+             "--form-string", "autoTMM=false",
+             "--form-string", "sequentialDownload=true", "--form-string", "firstLastPiecePrio=true")
     return out.strip()
 
 
@@ -336,6 +342,15 @@ def run(grab):
             save_state(st)
     # готовые закачки — обновить Jellyfin
     tors = qbit_torrents()
+    # серии по порядку: первая докачивается первой (можно смотреть, не дожидаясь всего сезона)
+    for t in tors:
+        if t.get("progress", 0) < 1 and not t.get("seq_dl"):
+            qbit_post("toggleSequentialDownload", t["hash"])
+    # докачанное убираем из qBittorrent (файлы остаются): media-sort переименует серии для Jellyfin,
+    # а раздача с переименованными файлами всё равно сломалась бы
+    for t in tors:
+        if t.get("progress", 0) >= 1 and grab:
+            qbit_post("delete", t["hash"], "--form-string", "deleteFiles=false")
     fin = st.setdefault("_finished", [])
     new = [t["hash"] for t in tors if t.get("progress", 0) >= 1 and t["hash"] not in fin]
     if new and grab:
