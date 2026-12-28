@@ -314,7 +314,7 @@ if pkey:
     olds = [a for a in papi("GET", "/applications") if a["implementation"] == "Sonarr"]
     for a in olds:                     # Sonarr переставлен — старую запись с прежним адресом/ключом убираем
         f = {x["name"]: x.get("value") for x in a.get("fields") or []}
-        if f.get("baseUrl") != BASE or f.get("apiKey") != KEY:
+        if f.get("baseUrl") != BASE or (f.get("apiKey") != KEY and "*" not in str(f.get("apiKey"))):
             papi("DELETE", f"/applications/{a['id']}")
             print("Prowlarr: убрана старая запись Sonarr", f.get("baseUrl"))
     if not any(a["implementation"] == "Sonarr" for a in papi("GET", "/applications")):
@@ -378,7 +378,7 @@ if os.path.isdir("/etc/systemd/system"):
 sync_russian()
 
 # 10. метаданные сериалов (skyhook) — бывает закрыт для РФ
-code = ct_sh(CT, "curl -s -m 15 -o /dev/null -w '%{http_code}' https://skyhook.sonarr.tv/v1/tvdb/shows/en/81189 || echo 000")
+code = ct_sh(CT, "curl -s -m 15 -o /dev/null -w '%{http_code}' https://skyhook.sonarr.tv/v1/tvdb/shows/en/81189 || true")[:3] or "000"
 if code != "200":
     print(f"ВНИМАНИЕ: сервер данных о сериалах skyhook.sonarr.tv ответил {code}. "
           f"Добавь контейнер Sonarr ({ip}) в VPN-политику роутера, как Radarr и Prowlarr.")
