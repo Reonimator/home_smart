@@ -295,8 +295,52 @@ def normalize_series(root):
     return changed
 
 
+DOWNLOADS = HOST + "/downloads"
+QBIT = "http://192.168.1.125:8090"
+
+
+def clean_downloads():
+    """Из downloads убираем то, чего уже нет в qBittorrent: это вторые ссылки на фильмы и серии
+    из библиотеки (Radarr/Sonarr делают жёсткие ссылки), и пока они есть, удаление фильма в «Кино»
+    не освобождает место. Удаляем только файлы с другой копией (links > 1) и старше часа.
+    Если qBittorrent не ответил — не трогаем ничего."""
+    if not os.path.isdir(DOWNLOADS):
+        return
+    ct = next((l.split()[0] for l in subprocess.run(["pct", "list"], capture_output=True, text=True)
+               .stdout.splitlines()[1:] if l.split() and l.split()[-1].lower() == "sonarr"), None)
+    if not ct:
+        return
+    out = subprocess.run(["pct", "exec", ct, "--", "curl", "-s", "-m", "20", QBIT + "/api/v2/torrents/info"],
+                         capture_output=True, text=True).stdout
+    try:
+        tors = json.loads(out)
+    except ValueError:
+        return
+    if not isinstance(tors, list):
+        return
+    keep = [os.path.abspath(t.get("content_path", "").replace(CT, HOST, 1)) for t in tors if t.get("content_path")]
+    now = time.time()
+    for cur, dirs, files in os.walk(DOWNLOADS, topdown=False):
+        for f in files:
+            p = os.path.join(cur, f)
+            try:
+                stt = os.lstat(p)
+            except OSError:
+                continue
+            if stt.st_nlink < 2 or now - stt.st_mtime < 3600:
+                continue
+            ap = os.path.abspath(p)
+            if any(ap == k or ap.startswith(k + "/") for k in keep):
+                continue
+            os.remove(p)
+            log("убрана лишняя копия из downloads:", p)
+        if cur != DOWNLOADS and not os.listdir(cur):
+            os.rmdir(cur)
+
+
 def tidy():
     """Мультсериалы из «Сериалов» и старая папка films/Мультфильмы — в свои медиатеки."""
+    clean_downloads()
     moved = cartoons_from_serials()
     for root in (SER, CARTOONS):
         if normalize_series(root):
