@@ -129,7 +129,7 @@ def sync_russian():
 if sys.argv[1:] == ["sync"]:
     sync_russian()
     sys.exit(0)
-def why():
+def report():
     """Что с каждым сериалом: сколько серий есть, что качается, что нашлось и почему не взято."""
     queue = (api("GET", "/queue?pageSize=200") or {}).get("records", [])
     profs = {p["id"]: p["name"] for p in api("GET", "/qualityprofile")}
@@ -167,7 +167,7 @@ def why():
 
 
 if sys.argv[1:] == ["why"]:
-    why()
+    report()
     sys.exit(0)
 if sys.argv[1:] == ["key"]:
     print(KEY)
@@ -351,7 +351,11 @@ if spath:
             print("Seerr: Sonarr подключён")
         elif have_s[0].get("hostname") != ip or have_s[0].get("apiKey") != KEY:
             # Sonarr переставлен (новый адрес или ключ) — обновляем запись в Seerr
-            sapi("PUT", f"/settings/sonarr/{have_s[0]['id']}", {**have_s[0], **cfg})
+            try:
+                sapi("PUT", f"/settings/sonarr/{have_s[0]['id']}", cfg)
+            except urllib.error.HTTPError:
+                sapi("DELETE", f"/settings/sonarr/{have_s[0]['id']}")
+                sapi("POST", "/settings/sonarr", cfg)
             print("Seerr: адрес и ключ Sonarr обновлены")
         else:
             print("Seerr: Sonarr уже подключён")
