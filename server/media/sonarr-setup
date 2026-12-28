@@ -311,6 +311,12 @@ print("профили: только с русской озвучкой, HEVC в 
 pkey = xml_key(PROWLARR_CT, "*rowlarr*")
 if pkey:
     papi = lambda m, p, b=None: req(PROWLARR + "/api/v1", pkey, m, p, b, timeout=120)
+    olds = [a for a in papi("GET", "/applications") if a["implementation"] == "Sonarr"]
+    for a in olds:                     # Sonarr переставлен — старую запись с прежним адресом/ключом убираем
+        f = {x["name"]: x.get("value") for x in a.get("fields") or []}
+        if f.get("baseUrl") != BASE or f.get("apiKey") != KEY:
+            papi("DELETE", f"/applications/{a['id']}")
+            print("Prowlarr: убрана старая запись Sonarr", f.get("baseUrl"))
     if not any(a["implementation"] == "Sonarr" for a in papi("GET", "/applications")):
         sch = next(s for s in papi("GET", "/applications/schema") if s["implementation"] == "Sonarr")
         sch.update({"name": "Sonarr", "syncLevel": "fullSync"})
@@ -332,15 +338,21 @@ if spath:
     try:
         skey = json.loads(ct_sh(SEERR_CT, f"cat '{spath}'"))["main"]["apiKey"]
         sapi = lambda m, p, b=None: req(SEERR + "/api/v1", skey, m, p, b)
-        if not sapi("GET", "/settings/sonarr"):
-            sapi("POST", "/settings/sonarr", {
+        cfg = {
                 "name": "Sonarr", "hostname": ip, "port": 8989, "apiKey": KEY, "useSsl": False, "baseUrl": "",
                 "activeProfileId": prof["id"], "activeProfileName": prof["name"], "activeDirectory": ROOT,
                 "activeAnimeProfileId": prof["id"], "activeAnimeProfileName": prof["name"],
                 "activeAnimeDirectory": ROOT, "seriesType": "standard", "animeSeriesType": "standard",
                 "tags": [], "animeTags": [], "is4k": False, "isDefault": True, "enableSeasonFolders": True,
-                "externalUrl": "", "syncEnabled": True, "preventSearch": False})
+                "externalUrl": "", "syncEnabled": True, "preventSearch": False}
+        have_s = sapi("GET", "/settings/sonarr") or []
+        if not have_s:
+            sapi("POST", "/settings/sonarr", cfg)
             print("Seerr: Sonarr подключён")
+        elif have_s[0].get("hostname") != ip or have_s[0].get("apiKey") != KEY:
+            # Sonarr переставлен (новый адрес или ключ) — обновляем запись в Seerr
+            sapi("PUT", f"/settings/sonarr/{have_s[0]['id']}", {**have_s[0], **cfg})
+            print("Seerr: адрес и ключ Sonarr обновлены")
         else:
             print("Seerr: Sonarr уже подключён")
         done = True
