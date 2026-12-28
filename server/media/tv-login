@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Автовход «ТВ» в приложении Jellyfin на телевизоре LG.
+
+Запуск на pve:   tv-login          — поставить или обновить
+                 tv-login remove   — убрать
+
+Приложение на LG — только оболочка: само оно хранит адрес сервера, а страницы,
+включая экран входа, загружает с нашего сервера. Поэтому чинить вход можно на
+сервере: в страницу добавляется маленький скрипт. Он работает только на
+телевизоре LG, при запуске проверяет сохранённый вход и, если тот не годится,
+сам входит пользователем «ТВ» (без пароля, только из дома — см. jellyfin-tv).
+Телефоны и компьютеры скрипт не трогает.
+
+Обновление Jellyfin перезаписывает страницу, поэтому перед каждым стартом
+службы скрипт вписывается заново. Перезапуск Jellyfin не нужен.
+"""
+import subprocess
+import sys
+
+CT = "103"
+LIB = "/usr/local/lib/tv-login"
+UNIT = "/etc/systemd/system/jellyfin.service.d/tv-login.conf"
+
+# ES5 — на старых телевизорах старый браузер.
+JS = r"""(function () {
+    'use strict';
+    if (!/web0s|webos|netcast/i.test(navigator.userAgent)) { return; }
+    var USER = '\u0422\u0412';
+    var CRED = 'jellyfin_credentials';
+    var base = location.href.split('#')[0].split('?')[0].replace(/\/web(\/.*)?$/i, '');
+
+    function call(method, path, token, body) {
+        var x = new XMLHttpRequest();
+        // синхронно: вход должен быть готов до запуска самого Jellyfin
+        x.open(method, base + path, false);
+        var h = 'MediaBrowser Client="Jellyfin Web", Device="LG Smart TV", DeviceId="' + deviceId() + '", Version="1"';
+        if (token) { h += ', Token="' + token + '"'; }
+        x.setRequestHeader('Authorization', h);
+        if (body) { x.setRequestHeader('Content-Type', 'application/json'); }
+        x.send(body ? JSON.stringify(body) : null);
+        return { status: x.status, data: x.status === 200 ? JSON.parse(x.responseText) : null };
+    }
+
+    function deviceId() {
+        var id = localStorage.getItem('tvLoginDeviceId');
+        if (!id) {
+            id = 'lgtv-' + new Date().getTime() + '-' + Math.floor(Math.random() * 1e9);
+            localStorage.setItem('tvLoginDeviceId', id);
+        }
+        return id;
+    }
+
+    try {
+        // снятая галочка «Запомнить меня» стирает вход при каждом запуске
+        localStorage.setItem('enableAutoLogin', 'true');
+
+        var info = call('GET', '/System/Info/Public').data;
+        if (!info) { return; }
+
+        var cred = null;
+        try { cred = JSON.parse(localStorage.getItem(CRED)); } catch (e) { /* испорчено — создадим заново */ }
+        var servers = (cred && cred.Servers) || [];
+        var cur = null;
+        for (var i = 0; i < servers.length; i++) {
+            if (servers[i] && servers[i].Id === info.Id) { cur = servers[i]; }
+        }
+
+        if (cur && cur.AccessToken && cur.UserId) {
+            var me = call('GET', '/Users/Me', cur.AccessToken);
+            // меняем вход, только если сервер его точно отклонил
+            if (me.status !== 401 && me.status !== 403 && !(me.data && me.data.Id !== cur.UserId)) {
+                cur.ManualAddress = base;
+                cur.LastConnectionMode = 2;
+                localStorage.setItem(CRED, JSON.stringify({ Servers: [cur] }));
+                return;
+            }
+        }
+
+        var r = call('POST', '/Users/AuthenticateByName', null, { Username: USER, Pw: '' }).data;
+        if (!r || !r.AccessToken) { return; }
+        localStorage.setItem(CRED, JSON.stringify({ Servers: [{
+            Id: info.Id,
+            Name: info.ServerName,
+            ManualAddress: base,
+            LastConnectionMode: 2,
+            DateLastAccessed: new Date().getTime(),
+            UserId: r.User.Id,
+            AccessToken: r.AccessToken
+        }] }));
+    } catch (e) {
+        // не вышло — останется обычный экран входа
+        if (window.console) { console.error('tv-login', e); }
+    }
+})();
+"""
+
+# Работает внутри контейнера: вписать скрипт в страницу (или убрать).
+INJECT = r"""#!/bin/sh
+# Ставится скриптом tv-login с pve. inject.sh [remove]
+LIB="__LIB__"
+for WEB in /usr/share/jellyfin/web /usr/share/jellyfin-web /usr/lib/jellyfin/jellyfin-web /jellyfin/jellyfin-web; do
+  [ -f "$WEB/index.html" ] && break
+done
+I="$WEB/index.html"
+[ -f "$I" ] || { echo "не нашёл страницы Jellyfin (index.html)"; exit 1; }
+T=$(mktemp "$WEB/.tv-login.XXXXXX") || exit 1
+sed 's#<script src="tv-login\.js[^>]*></script>##g' "$I" > "$T" || { rm -f "$T"; exit 1; }
+if [ "$1" = remove ]; then
+  rm -f "$WEB/tv-login.js"
+else
+  cp "$LIB/tv-login.js" "$WEB/tv-login.js" && chmod 644 "$WEB/tv-login.js"
+  V=$(md5sum "$LIB/tv-login.js" | cut -c1-8)
+  sed -i "s#<head>#<head><script src=\"tv-login.js?v=$V\"></script>#" "$T"
+  grep -q 'tv-login\.js' "$T" || { rm -f "$T"; echo "в index.html не нашлось <head>"; exit 1; }
+fi
+chmod 644 "$T" && mv -f "$T" "$I"
+""".replace("__LIB__", LIB)
+
+DROPIN = f"""[Service]
+# «-»: сбой не мешает Jellyfin запуститься; «+»: от root
+ExecStartPre=-+/bin/sh {LIB}/inject.sh
+"""
+
+
+def ct(cmd, data=None):
+    r = subprocess.run(["pct", "exec", CT, "--", "sh", "-c", cmd], input=data,
+                       text=True, capture_output=True)
+    if r.returncode:
+        sys.exit(f"не вышло в контейнере {CT}: {(r.stderr or r.stdout).strip()}")
+    return r.stdout.strip()
+
+
+def put(path, text):
+    ct(f"mkdir -p \"$(dirname '{path}')\" && cat > '{path}'", text)
+
+
+if sys.argv[1:] == ["remove"]:
+    ct(f"[ ! -f {LIB}/inject.sh ] || sh {LIB}/inject.sh remove")
+    ct(f"rm -rf {LIB} {UNIT}; systemctl daemon-reload")
+    print("Автовход убран, Jellyfin как был.")
+    sys.exit()
+
+put(f"{LIB}/tv-login.js", JS)
+put(f"{LIB}/inject.sh", INJECT)
+put(UNIT, DROPIN)
+ct(f"systemctl daemon-reload && sh {LIB}/inject.sh")
+n = ct("curl -fsS -m 10 http://127.0.0.1:8096/web/index.html | grep -c 'tv-login.js' || true")
+if n != "1":
+    sys.exit("ВНИМАНИЕ: скрипт записан, но сервер отдаёт страницу без него — пришли этот вывод")
+print("Готово: автовход «ТВ» включён. На телевизоре закрой Jellyfin и открой заново.")
