@@ -7,6 +7,8 @@
                                   источники в Radarr/Sonarr, проверяет каждый источник заново; ожившие
                                   сразу включаются (иначе Radarr/Sonarr ждут до суток),
                                   потом запускает поиск заказанных фильмов
+               kino-check rutor — короче: только RuTor. Дожидается его ответа, добавляет его
+                                  прямо в Radarr и Sonarr и запускает поиск
 Ключи, пароли и внешний адрес не печатает.
 """
 import collections
@@ -60,6 +62,10 @@ def post(url, key, body=None, timeout=300, method="POST"):
     return json.loads(raw) if raw.strip() else None
 
 
+def mask(text):
+    return re.sub(r"(?i)(api_?key\W{1,6})[\w-]{8,}", r"\1***", str(text))
+
+
 def part(title, fn):
     print("\n== " + title, flush=True)
     try:
@@ -67,7 +73,7 @@ def part(title, fn):
     except urllib.error.HTTPError as e:
         print("  ОШИБКА: ответ", e.code)
     except Exception as e:  # одна сломанная часть не должна прятать остальные
-        print("  ОШИБКА:", type(e).__name__, str(e)[:200])
+        print("  ОШИБКА:", type(e).__name__, mask(e)[:200])
 
 
 def xml_key(name):
@@ -175,7 +181,7 @@ def log():
     out = ct("seerr", f"cat '{SDIR}'/logs/seerr.log '{SDIR}'/logs/overseerr.log 2>/dev/null | "
                       "grep -iE '\\[(error|warn)\\]|\"level\":\"(error|warn)\"' | tail -12")
     for line in out.splitlines():
-        print("  " + re.sub(r"(?i)(api_?key\W{1,4})[\w-]{8,}", r"\1***", line)[:330])
+        print("  " + mask(line)[:330])
     print("  (пусто)" if not out else "", end="\n" if not out else "")
 
 
@@ -284,7 +290,7 @@ def test_all(base, key):
         for r in res:
             if not r["isValid"]:
                 msg = "; ".join(f.get("errorMessage") or "" for f in r.get("validationFailures") or [])
-                print(f"  не работает {names.get(r['id'], '?')}: {msg[:200]}")
+                print(f"  не работает {names.get(r['id'], '?')}: {mask(msg)[:200]}")
     return run
 
 
@@ -362,6 +368,104 @@ def start_search():
     print("  фильмы:", command(RADARR + "/api/v3", KEYS["radarr"], {"name": "MissingMoviesSearch"}, 420))
     print("  сериалы:", command(SONARR + "/api/v3", KEYS["sonarr"], {"name": "MissingEpisodeSearch"}, 420))
 
+
+def dns2():
+    """Второй DNS-сервер: через VPN ответы одного могут теряться."""
+    vm = CTS["prowlarr"]
+    if "nameserver 8.8.8.8" not in ct("prowlarr", "cat /etc/resolv.conf"):
+        sh("pct", "set", vm, "-nameserver", "1.1.1.1 8.8.8.8")
+        ct("prowlarr", "printf 'nameserver 1.1.1.1\\nnameserver 8.8.8.8\\noptions timeout:2 attempts:3\\n' > /etc/resolv.conf")
+    print("  DNS:", ct("prowlarr", "grep ^nameserver /etc/resolv.conf | cut -d' ' -f2 | xargs"))
+
+
+def rutor_link():
+    out = ct("prowlarr", "for i in 1 2 3 4 5 6 7 8; do curl -s -m 6 -o /dev/null "
+                         "-w '%{http_code} dns %{time_namelookup} всего %{time_total} %{errormsg}\\n' "
+                         "https://rutor.info/search/0/0/100/0/matrix; done")
+    print("  " + (out or "нет ответа").replace("\n", "\n  "))
+
+
+def rutor_id():
+    return next((i for i in get(PROWLARR + "/api/v1/indexer", KEYS["prowlarr"]) if i.get("definitionName") == "rutor"), None)
+
+
+def rutor_wake():
+    """Проверять RuTor в Prowlarr, пока не ответит: до 5 раз rutor.info, потом rutor.is."""
+    base, key = PROWLARR + "/api/v1", KEYS["prowlarr"]
+    r = rutor_id()
+    if not r:
+        print("  RuTor не подключён в Prowlarr")
+        return
+    f = next(x for x in r["fields"] if x["name"] == "baseUrl")
+    was = f.get("value")
+    for url in ("https://rutor.info/", "https://rutor.is/"):
+        f["value"] = url
+        for n in range(1, 6):
+            res = post(base + "/indexer/test", key, r, 120)     # пустой ответ — всё хорошо, список — ошибки
+            if not res:
+                post(f"{base}/indexer/{r['id']}?forceSave=true", key, r, method="PUT")
+                post(base + "/indexer/testall", key)            # снять паузу после прошлых сбоев
+                print(f"  {url} ответил с попытки {n}")
+                return
+            print(f"  {url} попытка {n}:", mask("; ".join(x.get("errorMessage") or "" for x in res if isinstance(x, dict)))[-260:])
+            time.sleep(8)
+    f["value"] = was
+    print("  так и не ответил; последние ошибки из журнала Prowlarr:")
+    log = ct("prowlarr", "D=$(dirname $(find / -name config.xml -path '*rowlarr*' -not -path '/proc/*' 2>/dev/null | head -1)); "
+                         "grep -h -A14 -i 'rutor' $D/logs/prowlarr.txt | grep -iE 'exception|error' | tail -8")
+    for line in log.splitlines():
+        print("   ", mask(line)[:300])
+
+
+def rutor_add():
+    """Записать RuTor прямо в Radarr и Sonarr. Они проверяют источник при добавлении, и один сбой
+    отменяет всё, поэтому создаём выключенным, потом включаем без проверки."""
+    r = rutor_id()
+    for n, base, cats in (("Radarr", RADARR, [2000, 8000]), ("Sonarr", SONARR, [5000, 8000])):
+        key = KEYS[n.lower()]
+        all_ = get(base + "/api/v3/indexer", key)
+        url = f"{PROWLARR}/{r['id']}/"
+        mine = next((i for i in all_ if any(x["name"] == "baseUrl" and x.get("value") == url for x in i["fields"])), None)
+        if mine is None:
+            new = json.loads(json.dumps(next(i for i in all_ if i["implementation"] == "Torznab")))
+            new.pop("id", None)
+            new.update({"name": "RuTor (Prowlarr)", "tags": [], "enableRss": False,
+                        "enableAutomaticSearch": False, "enableInteractiveSearch": False})
+            for x in new["fields"]:
+                x["value"] = {"baseUrl": url, "apiPath": "/api", "apiKey": KEYS["prowlarr"],
+                              "categories": cats, "animeCategories": []}.get(x["name"], x.get("value"))
+            mine = post(base + "/api/v3/indexer", key, new)
+            if not isinstance(mine, dict):
+                print(f"  {n}: не добавился —", mask(mine)[:300])
+                continue
+            mine = get(f"{base}/api/v3/indexer/{mine['id']}", key)
+        mine.update({"enableRss": True, "enableAutomaticSearch": True, "enableInteractiveSearch": True})
+        post(f"{base}/api/v3/indexer/{mine['id']}?forceSave=true", key, mine, method="PUT")
+        print(f"  {n}: RuTor есть и включён")
+
+
+def rutor_search():
+    r = rutor_id()
+    for q in ("Гарри Поттер философский камень", "Гарри Поттер Дары Смерти Часть 1"):
+        rel = get(PROWLARR + "/api/v1/search?" + urllib.parse.urlencode(
+            {"query": q, "type": "search", "indexerIds": r["id"], "limit": 100}), KEYS["prowlarr"], 240) or []
+        print(f"  «{q}»: {len(rel)} раздач")
+        for x in sorted(rel, key=lambda x: -(x.get("seeders") or 0))[:4]:
+            print(f"    • {x['title'][:140]} [{(x.get('size') or 0) / 2**30:.1f} ГБ, раздают {x.get('seeders')}]")
+
+
+if sys.argv[1:] == ["rutor"]:
+    part("DNS", dns2)
+    part("Связь с rutor.info, 8 проверок подряд", rutor_link)
+    part("RuTor в Prowlarr", rutor_wake)
+    part("RuTor в Radarr и Sonarr", rutor_add)
+    part("Что есть на RuTor", rutor_search)
+    part("Почему не качается", why_missing)
+    part("Поиск всего заказанного", start_search)
+    time.sleep(15)
+    part("Radarr", arr(RADARR, KEYS["radarr"]))
+    part("Sonarr", arr(SONARR, KEYS["sonarr"]))
+    sys.exit()
 
 if sys.argv[1:] == ["fix"]:
     part("DNS: адреса торрент-сайтов", dns)
