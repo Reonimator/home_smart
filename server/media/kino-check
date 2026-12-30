@@ -2,7 +2,8 @@
 """Проверка заказа кино: Seerr → Radarr/Sonarr → Prowlarr → qBittorrent.
 
 Запуск на pve: kino-check       — только смотрит, ничего не меняет
-               kino-check fix   — проверяет интернет и каждый источник заново; ожившие
+               kino-check fix   — чинит DNS (провайдер подменяет адреса трекеров),
+                                  проверяет интернет и каждый источник заново; ожившие
                                   сразу включаются (иначе Radarr/Sonarr ждут до суток),
                                   потом запускает поиск заказанных фильмов
 Ключи, пароли и внешний адрес не печатает.
@@ -18,9 +19,9 @@ import urllib.parse
 import urllib.request
 
 SEERR = "http://192.168.1.86:5055"
-RADARR = "http://192.168.1.38:7878"
+RADARR = "http://192.168.1.38:7878/radarr"
 SONARR = "http://192.168.1.146:8989"
-PROWLARR = "http://192.168.1.63:9696"
+PROWLARR = "http://192.168.1.63:9696/prowlarr"
 QBIT = "http://192.168.1.125:8090"
 
 
@@ -170,6 +171,84 @@ def log():
     print("  (пусто)" if not out else "", end="\n" if not out else "")
 
 
+FAKE = re.compile(r"^(127\.|0\.|::1?$|10\.|192\.168\.)")
+MARK_B, MARK_E = "# kino-check: адреса трекеров >>>", "# <<< kino-check"
+
+
+def bad_hosts(name, hosts):
+    """Сайты, адрес которых контейнер не узнаёт или получает подменённым (127.0.0.1 и т.п.)."""
+    out = ct(name, "for h in " + " ".join(hosts) + "; do echo $h $(getent ahostsv4 $h | head -1 | cut -d' ' -f1); done")
+    got = dict((line.split() + [""])[:2] for line in out.splitlines() if line.strip())
+    return [h for h in hosts if not got.get(h) or FAKE.match(got[h])]
+
+
+def doh(host):
+    r = urllib.request.Request(f"https://cloudflare-dns.com/dns-query?name={host}&type=A",
+                               headers={"accept": "application/dns-json"})
+    with urllib.request.urlopen(r, timeout=15) as x:
+        return [a["data"] for a in json.load(x).get("Answer", []) if a.get("type") == 1]
+
+
+def dns():
+    hosts = {"rutor.info", "nnmclub.to"}
+    for i in get(PROWLARR + "/api/v1/indexer", KEYS["prowlarr"]):
+        f = {x["name"]: x.get("value") for x in i.get("fields") or []}
+        h = urllib.parse.urlparse(f.get("baseUrl") or (i.get("indexerUrls") or [""])[0]).hostname
+        if h and re.fullmatch(r"[a-z0-9.-]+", h) and not re.match(r"[\d.]+$", h):
+            hosts.add(h)
+    hosts = sorted(hosts)
+    name, vm = "prowlarr", CTS["prowlarr"]
+    bad = bad_hosts(name, hosts)
+    if not bad:
+        print(f"  адреса всех {len(hosts)} сайтов определяются правильно")
+        return
+    print(f"  не определяются или подменены ({len(bad)} из {len(hosts)}):", ", ".join(bad))
+    old = ct(name, "cat /etc/resolv.conf")
+    best, left = "", bad
+    for ns in ("1.1.1.1", "8.8.8.8", "9.9.9.9"):
+        ct(name, f"echo 'nameserver {ns}' > /etc/resolv.conf")
+        now = bad_hosts(name, hosts)
+        if len(now) < len(left):
+            best, left = ns, now
+        if not now:
+            break
+    if best:
+        ct(name, f"echo 'nameserver {best}' > /etc/resolv.conf")
+        sh("pct", "set", vm, "-nameserver", best)      # чтобы осталось после перезагрузки
+        print(f"  контейнеру {vm} (Prowlarr) задан DNS {best}; вернуть: pct set {vm} -delete nameserver")
+    else:
+        subprocess.run(["pct", "exec", vm, "--", "sh", "-c", "cat > /etc/resolv.conf"], input=old + "\n", text=True)
+        print("  другой DNS не помог (роутер перехватывает), прежний возвращён")
+    if left:                                           # запасной путь: адреса через шифрованный DNS
+        lines = []
+        for h in left:
+            try:
+                ips = [ip for ip in doh(h) if not FAKE.match(ip)]
+            except Exception:
+                ips = []
+            lines += [f"{ip} {h}" for ip in ips[:2]]
+        cur, keep, skip = ct(name, "cat /etc/hosts"), [], False
+        for line in cur.splitlines():
+            skip = True if line.strip() == MARK_B else skip
+            if not skip:
+                keep.append(line)
+            skip = False if line.strip() == MARK_E else skip
+        if lines:
+            new = "\n".join(keep + [MARK_B] + lines + [MARK_E]) + "\n"
+            subprocess.run(["pct", "exec", vm, "--", "sh", "-c", "cat > /etc/hosts"], input=new, text=True)
+            print("  вписаны в /etc/hosts:", ", ".join(sorted({x.split()[1] for x in lines})))
+    left = bad_hosts(name, hosts)
+    print("  остались без адреса:", ", ".join(left) or "нет")
+    ct(name, "systemctl restart prowlarr")
+    for _ in range(40):
+        time.sleep(3)
+        try:
+            urllib.request.urlopen(PROWLARR + "/ping", timeout=5).read()
+            break
+        except Exception:
+            pass
+
+
 def net():
     """Откуда контейнеры выходят в интернет и открываются ли нужные сайты."""
     trace = "curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace"
@@ -216,6 +295,7 @@ def start_search():
 
 
 if sys.argv[1:] == ["fix"]:
+    part("DNS: адреса торрент-сайтов", dns)
     part("Интернет", net)
     part("Источники в Prowlarr — проверяю каждый (до 5 минут)", test_all(PROWLARR + "/api/v1", KEYS["prowlarr"]))
     part("Источники в Radarr", test_all(RADARR + "/api/v3", KEYS["radarr"]))
@@ -223,6 +303,10 @@ if sys.argv[1:] == ["fix"]:
     part("Пробный поиск прямо в Prowlarr", search_prowlarr)
     part("Почему не качается", why_missing)
     part("Поиск всего заказанного", start_search)
+    print("  жду 2 минуты, что найдётся…", flush=True)
+    time.sleep(120)
+    part("Radarr", arr(RADARR, KEYS["radarr"]))
+    part("Sonarr", arr(SONARR, KEYS["sonarr"]))
     sys.exit()
 
 part("Серверы", servers)
