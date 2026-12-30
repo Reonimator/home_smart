@@ -158,8 +158,10 @@ def why_missing():
         for w, n in why.most_common(5):
             print(f"    {n} × {w}")
         ru = [r for r in rel if re.search(r"(?i)[а-яё]|\brus\b", r["title"])]
-        for r in sorted(ru, key=lambda r: r["rejected"])[:5]:
-            print(f"    • {r['title'][:110]} — {'; '.join(r.get('rejections') or ['подходит'])[:160]}")
+        for r in sorted(ru, key=lambda r: (r["rejected"], -(r.get("seeders") or 0)))[:8]:
+            q = ((r.get("quality") or {}).get("quality") or {}).get("name")
+            print(f"    • {r['title'][:130]} [{(r.get('indexer') or '').replace(' (Prowlarr)', '')}, {q}, "
+                  f"{(r.get('size') or 0) / 2**30:.1f} ГБ, раздают {r.get('seeders')}] — {'; '.join(r.get('rejections') or ['подходит'])[:160]}")
 
 
 def indexers():
@@ -286,6 +288,39 @@ def test_all(base, key):
     return run
 
 
+RU_PUBLIC = {"rutor", "megapeer", "torrentby", "newstudio", "bigfangroup", "noname-club"}
+
+
+def add_russian():
+    """Русские трекеры без регистрации: раньше могли не добавиться из-за подмены DNS."""
+    base, key = PROWLARR + "/api/v1", KEYS["prowlarr"]
+    have = {i.get("definitionName") for i in get(base + "/indexer", key)}
+    profile = get(base + "/appprofile", key)[0]["id"]
+    for s in get(base + "/indexer/schema", key):
+        if s.get("definitionName") not in RU_PUBLIC - have:
+            continue
+        s.update({"enable": True, "appProfileId": profile, "priority": 25})
+        res = post(base + "/indexer", key, s)      # Prowlarr сам проверяет сайт; список — это ошибки
+        print("  +" if isinstance(res, dict) and res.get("id") else "  - не открывается:", s.get("name"))
+    print("  уже были:", ", ".join(sorted(RU_PUBLIC & have)) or "—")
+
+
+def other_category():
+    """RuTor не сообщает категории, всё отдаёт как «Other» (8000). Без неё Radarr и Sonarr
+    видят пустой ответ и RuTor не принимают (так написано и в подсказке самого Prowlarr)."""
+    base, key = PROWLARR + "/api/v1", KEYS["prowlarr"]
+    for a in get(base + "/applications", key):
+        f = next((x for x in a.get("fields") or [] if x["name"] == "syncCategories"), None)
+        if a["implementation"] not in ("Radarr", "Sonarr") or f is None:
+            continue
+        if 8000 in (f.get("value") or []):
+            print(f"  {a['name']}: уже есть")
+            continue
+        f["value"] = list(f.get("value") or []) + [8000]
+        post(f"{base}/applications/{a['id']}?forceSave=true", key, a, method="PUT")
+        print(f"  {a['name']}: добавлена")
+
+
 def russian():
     """Русские трекеры пишут озвучку по-русски, Radarr и Sonarr этого не понимают и отбрасывают раздачу.
     В Prowlarr для таких трекеров есть настройка: дописывать к названию RUS."""
@@ -331,6 +366,8 @@ def start_search():
 if sys.argv[1:] == ["fix"]:
     part("DNS: адреса торрент-сайтов", dns)
     part("Интернет", net)
+    part("Русские трекеры без регистрации", add_russian)
+    part("Категория «Other» для RuTor", other_category)
     part("Метка русской озвучки у русских трекеров", russian)
     part("Источники в Prowlarr — проверяю каждый (до 5 минут)", test_all(PROWLARR + "/api/v1", KEYS["prowlarr"]))
     part("Передаю источники в Radarr и Sonarr", sync)
