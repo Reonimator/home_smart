@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Проверка заказа кино: Seerr → Radarr/Sonarr → Prowlarr → qBittorrent.
+
+Запуск на pve: kino-check
+Только смотрит, ничего не меняет. Ключи и пароли не печатает.
+"""
+import collections
+import json
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+SEERR = "http://192.168.1.86:5055"
+RADARR = "http://192.168.1.38:7878"
+SONARR = "http://192.168.1.146:8989"
+PROWLARR = "http://192.168.1.63:9696"
+QBIT = "http://192.168.1.125:8090"
+
+
+def sh(*a):
+    try:
+        return subprocess.run(list(a), capture_output=True, text=True, timeout=60).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+
+
+CTS = {line.split()[-1].lower(): line.split()[0] for line in sh("pct", "list").splitlines()[1:] if line.split()}
+
+
+def ct(name, cmd):
+    return sh("pct", "exec", CTS[name], "--", "sh", "-c", cmd) if name in CTS else ""
+
+
+def get(url, key="", timeout=60):
+    r = urllib.request.Request(url, headers={"X-Api-Key": key} if key else {})
+    with urllib.request.urlopen(r, timeout=timeout) as x:
+        raw = x.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def part(title, fn):
+    print("\n== " + title, flush=True)
+    try:
+        fn()
+    except urllib.error.HTTPError as e:
+        print("  ОШИБКА: ответ", e.code)
+    except Exception as e:  # одна сломанная часть не должна прятать остальные
+        print("  ОШИБКА:", type(e).__name__, str(e)[:200])
+
+
+def xml_key(name):
+    path = ct(name, f"find / -name config.xml -path '*{name[1:]}*' -not -path '/proc/*' 2>/dev/null | head -1")
+    m = re.search(r"<ApiKey>([^<]+)</ApiKey>", ct(name, f"cat '{path}'") if path else "")
+    return m.group(1) if m else ""
+
+
+def seerr_dir():
+    p = ct("seerr", "grep -l '\"main\"' $(find / -name settings.json -not -path '/proc/*' "
+                    "-not -path '*/node_modules/*' 2>/dev/null) 2>/dev/null | head -1")
+    return p.rsplit("/", 1)[0] if p else ""
+
+
+SDIR = seerr_dir()
+try:
+    SKEY = json.loads(ct("seerr", f"cat '{SDIR}/settings.json'"))["main"]["apiKey"]
+except (ValueError, KeyError):
+    SKEY = ""
+KEYS = {n: xml_key(n) for n in ("radarr", "sonarr", "prowlarr")}
+REQ = {1: "ждёт одобрения", 2: "одобрен", 3: "отклонён", 4: "ОШИБКА", 5: "завершён"}
+MEDIA = {1: "неизвестно", 2: "ожидает", 3: "в обработке", 4: "частично есть", 5: "есть", 6: "удалён"}
+
+
+def servers():
+    for name, url in (("Seerr", SEERR + "/api/v1/status"), ("Radarr", RADARR + "/ping"),
+                      ("Sonarr", SONARR + "/ping"), ("Prowlarr", PROWLARR + "/ping"), ("qBittorrent", QBIT + "/")):
+        t = time.time()
+        try:
+            urllib.request.urlopen(url, timeout=15).read()
+            state = "работает"
+        except urllib.error.HTTPError as e:
+            state = f"ответ {e.code}"
+        except Exception as e:
+            state = f"НЕ ОТВЕЧАЕТ ({str(e)[:80]})"
+        print(f"  {name}: {state}, {time.time() - t:.1f} с, память {ct(name.lower(), 'free -m | sed -n 2p').split()[1:4]}")
+    print("  диск:", sh("df", "-h", "--output=avail,pcent", "/srv/media").splitlines()[-1].strip())
+
+
+def catalog():
+    for name, p in (("поиск", "/search?query=matrix&language=ru"), ("популярное", "/discover/movies?language=ru")):
+        t = time.time()
+        d = get(SEERR + "/api/v1" + p, SKEY)
+        print(f"  {name}: найдено {len(d.get('results') or [])}, {time.time() - t:.1f} с")
+
+
+def requests_():
+    for r in get(SEERR + "/api/v1/request?take=12&sort=added", SKEY)["results"]:
+        m = r.get("media") or {}
+        kind = "movie" if r["type"] == "movie" else "tv"
+        try:
+            d = get(f"{SEERR}/api/v1/{kind}/{m.get('tmdbId')}?language=ru", SKEY)
+            title = d.get("title") or d.get("name")
+        except Exception:
+            title = f"tmdb {m.get('tmdbId')}"
+        print(f"  {r['createdAt'][:16]} {title}: заказ {REQ.get(r['status'], r['status'])}, "
+              f"фильм {MEDIA.get(m.get('status'), m.get('status'))}")
+
+
+def arr(base, key):
+    def run():
+        for h in get(base + "/api/v3/health", key):
+            print("  внимание:", h["message"][:220])
+        q = get(base + "/api/v3/queue?pageSize=20", key)
+        print("  в очереди:", q["totalRecords"])
+        for x in q["records"]:
+            msg = "; ".join(m for s in x.get("statusMessages") or [] for m in s.get("messages") or [])
+            size = x.get("size") or 0
+            done = 100 * (size - (x.get("sizeleft") or 0)) / size if size else 0
+            print(f"   {x['title'][:90]}: {x['status']} {done:.0f}% {x.get('errorMessage') or ''} {msg[:200]}")
+        miss = get(base + "/api/v3/wanted/missing?pageSize=100&monitored=true", key)
+        print("  заказано, но не скачано:", miss["totalRecords"])
+    return run
+
+
+def why_missing():
+    movies = [m for m in get(RADARR + "/api/v3/movie", KEYS["radarr"]) if m["monitored"] and not m["hasFile"]]
+    movies.sort(key=lambda m: m["added"], reverse=True)
+    for m in movies[:15]:
+        print(f"  {m['added'][:10]} {m['title']} ({m['year']}), вышел: {'да' if m['isAvailable'] else 'ещё нет'}")
+    for m in [m for m in movies if m["isAvailable"]][:2]:
+        rel = get(f"{RADARR}/api/v3/release?movieId={m['id']}", KEYS["radarr"], 240)
+        good = sum(not r["rejected"] for r in rel)
+        print(f"  раздачи «{m['title']}»: найдено {len(rel)}, подходит {good}")
+        why = collections.Counter(re.sub(r"\d[\d.,]*", "N", x)[:110] for r in rel for x in r.get("rejections") or [])
+        for w, n in why.most_common(5):
+            print(f"    {n} × {w}")
+
+
+def indexers():
+    names = {i["id"]: i["name"] for i in get(PROWLARR + "/api/v1/indexer", KEYS["prowlarr"]) if i["enable"]}
+    off = get(PROWLARR + "/api/v1/indexerstatus", KEYS["prowlarr"])
+    print("  включено:", len(names), "| временно отключены из-за ошибок:",
+          ", ".join(names.get(x["indexerId"], "?") for x in off) or "нет")
+
+
+def log():
+    out = ct("seerr", f"cat '{SDIR}'/logs/seerr.log '{SDIR}'/logs/overseerr.log 2>/dev/null | "
+                      "grep -iE '\\[(error|warn)\\]|\"level\":\"(error|warn)\"' | tail -12")
+    for line in out.splitlines():
+        print("  " + re.sub(r"(?i)(api_?key\W{1,4})[\w-]{8,}", r"\1***", line)[:330])
+    print("  (пусто)" if not out else "", end="\n" if not out else "")
+
+
+part("Серверы", servers)
+part("Каталог Seerr (данные TheMovieDB)", catalog)
+part("Последние заказы", requests_)
+part("Radarr", arr(RADARR, KEYS["radarr"]))
+part("Sonarr", arr(SONARR, KEYS["sonarr"]))
+part("Источники Prowlarr", indexers)
+part("Почему не качается (поиск до пары минут)", why_missing)
+part("Ошибки в журнале Seerr", log)
