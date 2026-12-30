@@ -1,0 +1,160 @@
+# Устройства для Алисы: /config/alisa_devices.yaml. Подробно — docs/alisa.md.
+# Пол: «выключить» = цель 15°. «Включить» = обычная цель комнаты, и только если пол был выключен.
+# Цели ограничены 15–40° в alisa_yandex.yaml и в самом экране.
+- switch:
+    - name: "Алиса: пол, Балкон"
+      unique_id: alisa_pol_1
+      default_entity_id: switch.alisa_pol_1
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_1_balkon')) }}"
+      state: "{{ states('number.ekran_ustavka_1_balkon') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_1_balkon
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_1_balkon}
+          data: {value: 22}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_1_balkon}
+          data: {value: 15}
+    - name: "Алиса: пол, Кухня"
+      unique_id: alisa_pol_2
+      default_entity_id: switch.alisa_pol_2
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_2_kukhnia')) }}"
+      state: "{{ states('number.ekran_ustavka_2_kukhnia') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_2_kukhnia
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_2_kukhnia}
+          data: {value: 25}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_2_kukhnia}
+          data: {value: 15}
+    - name: "Алиса: пол, Комната 1"
+      unique_id: alisa_pol_3
+      default_entity_id: switch.alisa_pol_3
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_3_detskaia')) }}"
+      state: "{{ states('number.ekran_ustavka_3_detskaia') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_3_detskaia
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_3_detskaia}
+          data: {value: 25}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_3_detskaia}
+          data: {value: 15}
+    - name: "Алиса: пол, Комната 2"
+      unique_id: alisa_pol_4
+      default_entity_id: switch.alisa_pol_4
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_4_spalnia')) }}"
+      state: "{{ states('number.ekran_ustavka_4_spalnia') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_4_spalnia
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_4_spalnia}
+          data: {value: 24}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_4_spalnia}
+          data: {value: 15}
+    - name: "Алиса: пол, Коридор"
+      unique_id: alisa_pol_5
+      default_entity_id: switch.alisa_pol_5
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_5_koridor')) }}"
+      state: "{{ states('number.ekran_ustavka_5_koridor') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_5_koridor
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_5_koridor}
+          data: {value: 24}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_5_koridor}
+          data: {value: 15}
+    - name: "Алиса: пол, Ванная"
+      unique_id: alisa_pol_6
+      default_entity_id: switch.alisa_pol_6
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_6_vannaia')) }}"
+      state: "{{ states('number.ekran_ustavka_6_vannaia') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_6_vannaia
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_6_vannaia}
+          data: {value: 27}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_6_vannaia}
+          data: {value: 15}
+    - name: "Алиса: пол, Туалет"
+      unique_id: alisa_pol_7
+      default_entity_id: switch.alisa_pol_7
+      icon: mdi:heating-coil
+      availability: "{{ is_number(states('number.ekran_ustavka_7_tualet')) }}"
+      state: "{{ states('number.ekran_ustavka_7_tualet') | float(15) > 15 }}"
+      turn_on:
+        - condition: numeric_state
+          entity_id: number.ekran_ustavka_7_tualet
+          below: 15.1
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_7_tualet}
+          data: {value: 25}
+      turn_off:
+        - action: number.set_value
+          target: {entity_id: number.ekran_ustavka_7_tualet}
+          data: {value: 15}
+
+    # Включить = «Ушёл» (вода закрывается). Выключить = «Дома»; воду это НЕ открывает.
+    - name: "Алиса: режим Ушёл"
+      unique_id: alisa_ushel
+      default_entity_id: switch.alisa_ushel
+      icon: mdi:home-export-outline
+      availability: "{{ states('select.ekran_rezhim_pola') in ['Дома', 'Ушёл'] }}"
+      state: "{{ is_state('select.ekran_rezhim_pola', 'Ушёл') }}"
+      turn_on:
+        - action: select.select_option
+          target: {entity_id: select.ekran_rezhim_pola}
+          data: {option: "Ушёл"}
+      turn_off:
+        - action: select.select_option
+          target: {entity_id: select.ekran_rezhim_pola}
+          data: {option: "Дома"}
+
+    # Вода: только закрыть. turn_on намеренно ничего не делает,
+    # и в alisa_yandex.yaml команда «открыть» запрещена ещё раз.
+    - name: "Алиса: вода"
+      unique_id: alisa_voda
+      default_entity_id: switch.alisa_voda
+      icon: mdi:water-pump
+      availability: "{{ states('sensor.ekran_voda_water') not in ['нет связи', 'unavailable', 'unknown'] }}"
+      state: "{{ states('sensor.ekran_voda_water') in ['открыта', 'открывается'] }}"
+      turn_on: []
+      turn_off:
+        - action: button.press
+          target: {entity_id: button.ekran_zakryt_vodu_close}
+
+- binary_sensor:
+    - name: "Алиса: протечка"
+      unique_id: alisa_protechka
+      default_entity_id: binary_sensor.alisa_protechka
+      device_class: moisture
+      availability: "{{ states('sensor.ekran_voda_water') not in ['нет связи', 'unavailable', 'unknown'] }}"
+      state: "{{ is_state('sensor.ekran_voda_water', 'протечка') }}"
