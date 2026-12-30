@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Проверка заказа кино: Seerr → Radarr/Sonarr → Prowlarr → qBittorrent.
 
-Запуск на pve: kino-check
-Только смотрит, ничего не меняет. Ключи и пароли не печатает.
+Запуск на pve: kino-check       — только смотрит, ничего не меняет
+               kino-check fix   — проверяет интернет и каждый источник заново; ожившие
+                                  сразу включаются (иначе Radarr/Sonarr ждут до суток),
+                                  потом запускает поиск заказанных фильмов
+Ключи, пароли и внешний адрес не печатает.
 """
 import collections
 import json
 import re
 import subprocess
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 SEERR = "http://192.168.1.86:5055"
@@ -37,6 +42,19 @@ def get(url, key="", timeout=60):
     r = urllib.request.Request(url, headers={"X-Api-Key": key} if key else {})
     with urllib.request.urlopen(r, timeout=timeout) as x:
         raw = x.read()
+    return json.loads(raw) if raw.strip() else None
+
+
+def post(url, key, body=None, timeout=300):
+    r = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST",
+                               headers={"X-Api-Key": key, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(r, timeout=timeout) as x:
+            raw = x.read()
+    except urllib.error.HTTPError as e:   # testall отвечает 400, если хоть один источник не прошёл
+        raw = e.read()
+        if e.code != 400:
+            raise
     return json.loads(raw) if raw.strip() else None
 
 
@@ -151,6 +169,61 @@ def log():
         print("  " + re.sub(r"(?i)(api_?key\W{1,4})[\w-]{8,}", r"\1***", line)[:330])
     print("  (пусто)" if not out else "", end="\n" if not out else "")
 
+
+def net():
+    """Откуда контейнеры выходят в интернет и открываются ли нужные сайты."""
+    trace = "curl -s -m 10 https://www.cloudflare.com/cdn-cgi/trace"
+    home = dict(l.split("=", 1) for l in sh("sh", "-c", trace).splitlines() if "=" in l)
+    print("  pve: страна", home.get("loc", "— НЕТ ИНТЕРНЕТА"))
+    for n in ("prowlarr", "radarr", "sonarr"):
+        if not ct(n, "command -v curl"):
+            print(f"  {n}: проверить нечем, нет curl")
+            continue
+        t = dict(l.split("=", 1) for l in ct(n, trace).splitlines() if "=" in l)
+        way = "НЕТ ИНТЕРНЕТА" if not t else "через VPN" if t.get("ip") != home.get("ip") else "НАПРЯМУЮ, мимо VPN"
+        print(f"  {n}: {way}, страна {t.get('loc', '—')}")
+    code = "curl -s -m 12 -o /dev/null -w '%{http_code} за %{time_total} с' "
+    for site in ("https://rutor.info/", "https://apibay.org/", "https://knaben.org/", "https://nnmclub.to/"):
+        print(f"  prowlarr → {site}: {ct('prowlarr', code + site) or '—'}")
+    print("  seerr → картинки TheMovieDB:", ct("seerr", code + "https://image.tmdb.org/t/p/w92/8laqBOzBUzA2JnX67qD4m3hwGqb.jpg") or "—")
+
+
+def test_all(base, key):
+    def run():
+        names = {i["id"]: i["name"] for i in get(base + "/indexer", key)}
+        res = post(base + "/indexer/testall", key) or []
+        good = [names.get(r["id"], "?") for r in res if r["isValid"]]
+        print(f"  работают ({len(good)}):", ", ".join(good) or "ни одного")
+        for r in res:
+            if not r["isValid"]:
+                msg = "; ".join(f.get("errorMessage") or "" for f in r.get("validationFailures") or [])
+                print(f"  не работает {names.get(r['id'], '?')}: {msg[:200]}")
+    return run
+
+
+def search_prowlarr():
+    for q in ("Harry Potter Philosopher's Stone", "Гарри Поттер философский камень"):
+        rel = get(PROWLARR + "/api/v1/search?" + urllib.parse.urlencode({"query": q, "type": "search", "limit": 100}),
+                  KEYS["prowlarr"], 240)
+        by = collections.Counter(r.get("indexer") for r in rel)
+        print(f"  «{q}»: {len(rel)} раздач;", ", ".join(f"{k} {v}" for k, v in by.most_common()) or "пусто")
+
+
+def start_search():
+    post(RADARR + "/api/v3/command", KEYS["radarr"], {"name": "MissingMoviesSearch"})
+    post(SONARR + "/api/v3/command", KEYS["sonarr"], {"name": "MissingEpisodeSearch"})
+    print("  запущен, найденное появится в qBittorrent")
+
+
+if sys.argv[1:] == ["fix"]:
+    part("Интернет", net)
+    part("Источники в Prowlarr — проверяю каждый (до 5 минут)", test_all(PROWLARR + "/api/v1", KEYS["prowlarr"]))
+    part("Источники в Radarr", test_all(RADARR + "/api/v3", KEYS["radarr"]))
+    part("Источники в Sonarr", test_all(SONARR + "/api/v3", KEYS["sonarr"]))
+    part("Пробный поиск прямо в Prowlarr", search_prowlarr)
+    part("Почему не качается", why_missing)
+    part("Поиск всего заказанного", start_search)
+    sys.exit()
 
 part("Серверы", servers)
 part("Каталог Seerr (данные TheMovieDB)", catalog)
