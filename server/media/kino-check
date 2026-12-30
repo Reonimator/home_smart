@@ -3,7 +3,8 @@
 
 Запуск на pve: kino-check       — только смотрит, ничего не меняет
                kino-check fix   — чинит DNS (провайдер подменяет адреса трекеров),
-                                  проверяет интернет и каждый источник заново; ожившие
+                                  включает метку RUS у русских трекеров, передаёт
+                                  источники в Radarr/Sonarr, проверяет каждый источник заново; ожившие
                                   сразу включаются (иначе Radarr/Sonarr ждут до суток),
                                   потом запускает поиск заказанных фильмов
 Ключи, пароли и внешний адрес не печатает.
@@ -46,8 +47,8 @@ def get(url, key="", timeout=60):
     return json.loads(raw) if raw.strip() else None
 
 
-def post(url, key, body=None, timeout=300):
-    r = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST",
+def post(url, key, body=None, timeout=300, method="POST"):
+    r = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method=method,
                                headers={"X-Api-Key": key, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(r, timeout=timeout) as x:
@@ -150,10 +151,15 @@ def why_missing():
     for m in [m for m in movies if m["isAvailable"]][:2]:
         rel = get(f"{RADARR}/api/v3/release?movieId={m['id']}", KEYS["radarr"], 240)
         good = sum(not r["rejected"] for r in rel)
-        print(f"  раздачи «{m['title']}»: найдено {len(rel)}, подходит {good}")
+        by = collections.Counter((r.get("indexer") or "?").replace(" (Prowlarr)", "") for r in rel)
+        print(f"  раздачи «{m['title']}»: найдено {len(rel)}, подходит {good};",
+              ", ".join(f"{k} {v}" for k, v in by.most_common()))
         why = collections.Counter(re.sub(r"\d[\d.,]*", "N", x)[:110] for r in rel for x in r.get("rejections") or [])
         for w, n in why.most_common(5):
             print(f"    {n} × {w}")
+        ru = [r for r in rel if re.search(r"(?i)[а-яё]|\brus\b", r["title"])]
+        for r in sorted(ru, key=lambda r: r["rejected"])[:5]:
+            print(f"    • {r['title'][:110]} — {'; '.join(r.get('rejections') or ['подходит'])[:160]}")
 
 
 def indexers():
@@ -280,31 +286,59 @@ def test_all(base, key):
     return run
 
 
-def search_prowlarr():
-    for q in ("Harry Potter Philosopher's Stone", "Гарри Поттер философский камень"):
-        rel = get(PROWLARR + "/api/v1/search?" + urllib.parse.urlencode({"query": q, "type": "search", "limit": 100}),
-                  KEYS["prowlarr"], 240)
-        by = collections.Counter(r.get("indexer") for r in rel)
-        print(f"  «{q}»: {len(rel)} раздач;", ", ".join(f"{k} {v}" for k, v in by.most_common()) or "пусто")
+def russian():
+    """Русские трекеры пишут озвучку по-русски, Radarr и Sonarr этого не понимают и отбрасывают раздачу.
+    В Prowlarr для таких трекеров есть настройка: дописывать к названию RUS."""
+    done, had = [], []
+    for i in get(PROWLARR + "/api/v1/indexer", KEYS["prowlarr"]):
+        f = next((x for x in i.get("fields") or [] if x["name"] == "addrussiantotitle"), None)
+        if f is None:
+            continue
+        if f.get("value") is True:
+            had.append(i["name"])
+            continue
+        f["value"] = True
+        post(f"{PROWLARR}/api/v1/indexer/{i['id']}?forceSave=true", KEYS["prowlarr"], i, method="PUT")
+        done.append(i["name"])
+    print("  включена сейчас:", ", ".join(done) or "—", "| уже была:", ", ".join(had) or "—")
+
+
+def command(base, key, body, limit):
+    """Запустить задание и дождаться конца."""
+    c = post(base + "/command", key, body)
+    end = time.time() + limit
+    while time.time() < end:
+        c = get(f"{base}/command/{c['id']}", key)
+        if c["status"] not in ("queued", "started"):
+            return "готово" if c["status"] == "completed" else "ОШИБКА: " + str(c.get("exception") or c["status"])[:150]
+        time.sleep(5)
+    return "ещё идёт"
+
+
+def sync():
+    print("  передача:", command(PROWLARR + "/api/v1", KEYS["prowlarr"],
+                                 {"name": "ApplicationIndexerSync", "forceSync": True}, 600))
+    for n, base in (("Radarr", RADARR), ("Sonarr", SONARR)):
+        names = sorted(i["name"].replace(" (Prowlarr)", "") for i in get(base + "/api/v3/indexer", KEYS[n.lower()]))
+        print(f"  {n}: {len(names)} —", ", ".join(names))
 
 
 def start_search():
-    post(RADARR + "/api/v3/command", KEYS["radarr"], {"name": "MissingMoviesSearch"})
-    post(SONARR + "/api/v3/command", KEYS["sonarr"], {"name": "MissingEpisodeSearch"})
-    print("  запущен, найденное появится в qBittorrent")
+    print("  фильмы:", command(RADARR + "/api/v3", KEYS["radarr"], {"name": "MissingMoviesSearch"}, 420))
+    print("  сериалы:", command(SONARR + "/api/v3", KEYS["sonarr"], {"name": "MissingEpisodeSearch"}, 420))
 
 
 if sys.argv[1:] == ["fix"]:
     part("DNS: адреса торрент-сайтов", dns)
     part("Интернет", net)
+    part("Метка русской озвучки у русских трекеров", russian)
     part("Источники в Prowlarr — проверяю каждый (до 5 минут)", test_all(PROWLARR + "/api/v1", KEYS["prowlarr"]))
+    part("Передаю источники в Radarr и Sonarr", sync)
     part("Источники в Radarr", test_all(RADARR + "/api/v3", KEYS["radarr"]))
     part("Источники в Sonarr", test_all(SONARR + "/api/v3", KEYS["sonarr"]))
-    part("Пробный поиск прямо в Prowlarr", search_prowlarr)
     part("Почему не качается", why_missing)
     part("Поиск всего заказанного", start_search)
-    print("  жду 2 минуты, что найдётся…", flush=True)
-    time.sleep(120)
+    time.sleep(15)
     part("Radarr", arr(RADARR, KEYS["radarr"]))
     part("Sonarr", arr(SONARR, KEYS["sonarr"]))
     sys.exit()
