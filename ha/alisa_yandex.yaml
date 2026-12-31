@@ -1,5 +1,6 @@
 # Что видит Алиса: /config/alisa_yandex.yaml. Подробно — docs/alisa.md.
-# В Яндекс уходят только объекты из этого списка; кнопки «Открыть воду» здесь нет.
+# В Яндекс уходят только объекты из этого списка; кнопки «Открыть воду» здесь нет,
+# воду открывает только «Режим дома» и только после «Ушёл», без протечки.
 # В настройках интеграции способ выбора объектов — «YAML».
 filter:
   include_entities:
@@ -11,6 +12,7 @@ filter:
     - switch.alisa_pol_6
     - switch.alisa_pol_7
     - switch.alisa_ushel
+    - switch.alisa_doma
     - switch.alisa_voda
     - binary_sensor.alisa_protechka
 
@@ -117,11 +119,25 @@ entity_config:
     name: Режим ушёл
     room: Коридор
     type: devices.types.switch
+  switch.alisa_doma:   # «Я дома»: единственная команда, которая может открыть воду
+    name: Режим дома
+    room: Коридор
+    type: devices.types.switch
+    # Отказ, если вода закрыта и открывать её нельзя: протечка (сейчас или до этого),
+    # нет связи с Нептуном или воду закрыли вручную, пока все были дома.
+    error_code_template: >-
+      {% if capability.state.value
+            and states('sensor.ekran_voda_water') not in ['открыта', 'открывается']
+            and not (is_state('select.ekran_rezhim_pola', 'Ушёл')
+                     and states('sensor.ekran_voda_water') in ['закрыта', 'закрывается']
+                     and not is_state('binary_sensor.alisa_voda_posle_protechki', 'on')) %}
+      REMOTE_CONTROL_DISABLED
+      {% endif %}
   switch.alisa_voda:
     name: Вода
     room: Ванная
     type: devices.types.openable.valve
-    turn_on: false   # открывать воду через интернет нельзя
+    turn_on: false   # отдельной команды «открой воду» нет, только «Я дома»
   binary_sensor.alisa_protechka:
     name: Протечка
     room: Ванная
