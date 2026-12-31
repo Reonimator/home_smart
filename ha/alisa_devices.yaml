@@ -138,6 +138,35 @@
           target: {entity_id: select.ekran_rezhim_pola}
           data: {option: "Дома"}
 
+    # «Я дома»: режим «Дома» и, если до этого был «Ушёл», открыть воду (просьба владельца 31.12).
+    # Не открывает при протечке, без связи с Нептуном и если воду закрыла протечка
+    # (binary_sensor.alisa_voda_posle_protechki). Экран и Нептун проверяют протечку ещё раз.
+    # Если открыть нельзя, команду отклоняет error_code_template в alisa_yandex.yaml (Алиса не скажет
+    # «готово»), а режим «Дома» включает блок «последний отказ» в конце файла.
+    - name: "Алиса: режим Дома"
+      unique_id: alisa_doma
+      default_entity_id: switch.alisa_doma
+      icon: mdi:home-import-outline
+      availability: "{{ states('select.ekran_rezhim_pola') in ['Дома', 'Ушёл'] }}"
+      state: "{{ is_state('select.ekran_rezhim_pola', 'Дома') }}"
+      turn_on:
+        - variables:
+            otkryt: >-
+              {{ is_state('select.ekran_rezhim_pola', 'Ушёл')
+                 and states('sensor.ekran_voda_water') in ['закрыта', 'закрывается']
+                 and not is_state('binary_sensor.alisa_voda_posle_protechki', 'on') }}
+        - action: select.select_option
+          target: {entity_id: select.ekran_rezhim_pola}
+          data: {option: "Дома"}
+        - if: "{{ otkryt }}"
+          then:
+            - action: button.press
+              target: {entity_id: button.ekran_otkryt_vodu_open}
+      turn_off:
+        - action: select.select_option
+          target: {entity_id: select.ekran_rezhim_pola}
+          data: {option: "Ушёл"}
+
     # Вода: только закрыть. turn_on намеренно ничего не делает,
     # и в alisa_yandex.yaml команда «открыть» запрещена ещё раз.
     - name: "Алиса: вода"
@@ -158,3 +187,39 @@
       device_class: moisture
       availability: "{{ states('sensor.ekran_voda_water') not in ['нет связи', 'unavailable', 'unknown'] }}"
       state: "{{ is_state('sensor.ekran_voda_water', 'протечка') }}"
+
+# Запоминает, что воду закрыла протечка. Сбрасывается, когда воду открыли вручную
+# (экран, Нептун или Home Assistant). Сохраняется при перезапуске Home Assistant.
+- triggers:
+    - trigger: state
+      entity_id: sensor.ekran_voda_water
+      to: "протечка"
+      id: leak
+    - trigger: state
+      entity_id: sensor.ekran_voda_water
+      from: ["закрыта", "открывается"]
+      to: "открыта"
+      id: opened
+  binary_sensor:
+    - name: "Алиса: вода закрыта после протечки"
+      unique_id: alisa_voda_posle_protechki
+      default_entity_id: binary_sensor.alisa_voda_posle_protechki
+      icon: mdi:water-alert
+      state: "{{ trigger.id == 'leak' }}"
+
+# «Я дома», но воду открыть нельзя: режим «Дома» всё равно включаем, воду не трогаем.
+- triggers:
+    - trigger: event
+      event_type: yandex_smart_home_device_action
+      event_data: {entity_id: switch.alisa_doma, error_code: REMOTE_CONTROL_DISABLED}
+  actions:
+    - action: select.select_option
+      target: {entity_id: select.ekran_rezhim_pola}
+      data: {option: "Дома"}
+  sensor:
+    - name: "Алиса: последний отказ открыть воду"
+      unique_id: alisa_otkaz
+      default_entity_id: sensor.alisa_otkaz
+      icon: mdi:water-alert
+      device_class: timestamp
+      state: "{{ now() }}"
